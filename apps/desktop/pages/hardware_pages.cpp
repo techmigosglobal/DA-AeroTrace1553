@@ -69,7 +69,7 @@ void Window::beginSaveProgress() {
       body->addWidget(indicator);
       panel->setWindowOpacity(0);
     }
-    auto note=new QLabel("The raw recording stays in the output folder.",panel);note->setWordWrap(true);body->addWidget(note);
+    auto note=new QLabel("The raw recording is kept in the recording archive.",panel);note->setWordWrap(true);body->addWidget(note);
     saveProgress=panel;panel->setAttribute(Qt::WA_DeleteOnClose);panel->show();
     if(animate){
       auto fade=new QPropertyAnimation(panel,"windowOpacity",panel);
@@ -84,25 +84,35 @@ void Window::finishSaveProgress() {
   saveProgress.clear();saveProgressLabel.clear();
 }
 void Window::findUnsavedRecordings() {
-  const auto folder=QFileDialog::getExistingDirectory(this,"Find unfinished recordings",settings.value("exportFolder",desktop::defaultExportDirectory()).toString());
-  if(!folder.isEmpty())scanUnfinishedRecordings(folder);
+  scanUnfinishedRecordings({});
 }
 void Window::scanUnfinishedRecordings(const QString &folder) {
+  const auto roots=folder.isEmpty()?recordingRoots():QStringList{folder};
   auto watcher=new QFutureWatcher<QStringList>(this);
   connect(watcher,&QFutureWatcher<QStringList>::finished,this,[this,watcher]{
-    auto files=watcher->result();watcher->deleteLater();files.removeAll(currentFile);
+    auto files=watcher->result();watcher->deleteLater();
+    if(backend.acquisition.active()||connecting||savingSession)files.removeAll(currentFile);
     if(closingCapture)return;
-    if(files.isEmpty()){toast("No unfinished recordings found in this folder.");return;}
     auto dialog=new QDialog(this);dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setObjectName("unsavedRecordings");dialog->setWindowTitle("Recordings awaiting CSV export");dialog->resize(620,360);
-    auto body=new QVBoxLayout(dialog);auto note=new QLabel("These recordings are already on disk. Select one to save its CSVs, or return to it later.",dialog);note->setWordWrap(true);body->addWidget(note);
+    auto body=new QVBoxLayout(dialog);
+    auto note=new QLabel(files.isEmpty()?"No recordings are awaiting export in the locations checked.":
+      "These recordings are in the archive or a previous recording folder. Select a recording to save its CSVs.",dialog);
+    note->setWordWrap(true);body->addWidget(note);
     auto list=new QListWidget(dialog);body->addWidget(list,1);
     for(const auto &file:files){auto item=new QListWidgetItem(desktop::sessionDisplayName(file)+" · "+QFileInfo(file).lastModified().toString("dd MMM yyyy HH:mm"),list);item->setData(Qt::UserRole,file);item->setToolTip(file);}
     list->setCurrentRow(0);
-    auto buttons=new QDialogButtonBox(dialog);auto save=buttons->addButton("Save CSVs",QDialogButtonBox::AcceptRole);auto later=buttons->addButton("Later",QDialogButtonBox::RejectRole);body->addWidget(buttons);
+    auto buttons=new QDialogButtonBox(dialog);
+    auto save=buttons->addButton("Save CSVs",QDialogButtonBox::AcceptRole);save->setEnabled(!files.isEmpty());
+    auto browse=buttons->addButton("Browse another folder…",QDialogButtonBox::ActionRole);
+    auto later=buttons->addButton("Later",QDialogButtonBox::RejectRole);body->addWidget(buttons);
+    connect(browse,&QPushButton::clicked,dialog,[this,dialog]{
+      const auto selected=QFileDialog::getExistingDirectory(dialog,"Find unfinished recordings",sessionDir);
+      if(!selected.isEmpty()){dialog->close();scanUnfinishedRecordings(selected);}
+    });
     connect(save,&QPushButton::clicked,dialog,[this,dialog,list]{if(!list->currentItem()||!unlocked)return;if(backend.acquisition.active()||savingSession||connecting){toast("Finish the active operation before exporting recovered data.");return;}const auto file=list->currentItem()->data(Qt::UserRole).toString();dialog->close();stopAndSave(file,true);});
     connect(later,&QPushButton::clicked,dialog,&QDialog::close);dialog->show();
   });
-  watcher->setFuture(QtConcurrent::run([folder]{return desktop::recoverableSessions({folder});}));
+  watcher->setFuture(QtConcurrent::run([roots]{return desktop::recoverableSessions(roots);}));
 }
 void Window::stopAndSave(QString recording,bool retry) {
   if(savingSession){toast("Stop & save is already running");return;}
@@ -116,37 +126,37 @@ void Window::stopAndSave(QString recording,bool retry) {
   applicationEvent("session_save_requested",path);statusBar()->showMessage("Stopping acquisition and draining pending hardware buffers…");
   auto stopped=new QFutureWatcher<QString>(this);
   connect(stopped,&QFutureWatcher<QString>::finished,this,[this,stopped,path,retry,wasRecording]{const auto error=stopped->result();stopped->deleteLater();
-    if(!error.isEmpty()){disconnectAfterSave=false;savingSession=false;finishSaveProgress();toast(error);refreshOperatorState();return;}
+    if(path==activeRun.path)finishCaptureReservation();
+    if(!error.isEmpty()){disconnectAfterSave=false;savingSession=false;pendingCsvRetry=path;sessionSaveState="Save failed";finishSaveProgress();toast(error);refreshOperatorState();return;}
     finishSaveProgress();
-    sessionSaveState="Finalized — awaiting export destination";
-    QFile descriptor(path+".session.json");if(descriptor.open(QIODevice::ReadOnly)){
-      const auto o=QJsonDocument::fromJson(descriptor.readAll()).object();
-      const auto allocatedFolder=o["export_directory"].toString();
-      const auto allocatedName=o["run_name"].toString(o["requested_run_name"].toString());
-      if(!allocatedFolder.isEmpty()&&!allocatedName.isEmpty()&&(wasRecording || retry || o.contains("run_name"))){
-        if(runNameEdit)runNameEdit->setText(allocatedName);
-        if(csvFolderEdit)csvFolderEdit->setText(allocatedFolder);
-        settings.setValue("exportFolder",allocatedFolder);settings.setValue("nextRunName",allocatedName);
-      }
+    sessionSaveState="Recording archived";
+    const auto dir=settings.value("exportFolder",desktop::defaultExportDirectory()).toString().trimmed();
+    const auto name=settings.value("nextRunName","Run").toString().trimmed();
+    if(desktop::captureExportDirectory(path).isEmpty()&&
+       (dir.isEmpty()||!desktop::validateRunName(name).isEmpty())&&!chooseSaveDestination()){
+      savingSession=false;
+      if(disconnectAfterSave){disconnectAfterSave=false;backend.acquisition.stop();applicationEvent("devices_disconnected");}
+      sessionSaveState="Recording retained — CSV save cancelled";toast(sessionSaveState);refreshOperatorState();return;
     }
-    descriptor.close();
-    const auto dir=settings.value("exportFolder").toString().trimmed(),name=settings.value("nextRunName").toString().trimmed();
-    if((dir.isEmpty()||!desktop::validateRunName(name).isEmpty())&&!chooseSaveDestination()){savingSession=false;if(disconnectAfterSave){disconnectAfterSave=false;backend.acquisition.stop();applicationEvent("devices_disconnected");}sessionSaveState="Recording retained — CSV save cancelled";toast(sessionSaveState);refreshOperatorState();return;}
     exportFinalizedSession(path,retry||wasRecording);
   });
   stopped->setFuture(QtConcurrent::run([this,wasRecording]{try{if(wasRecording)backend.acquisition.stopRecording();return QString();}catch(const std::exception &e){return QString::fromUtf8(e.what());}}));refreshOperatorState();
 }
 void Window::exportFinalizedSession(const QString &path,bool retry) {
-  const auto dir=settings.value("exportFolder").toString().trimmed(),name=settings.value("nextRunName").toString().trimmed();
+  auto dir=settings.value("exportFolder",desktop::defaultExportDirectory()).toString().trimmed();
+  auto name=settings.value("nextRunName","Run").toString().trimmed();
   auto options=desktop::csvOptions(settings);
   QFile marker(path+".session.json");
-  if(retry && marker.open(QIODevice::ReadOnly)){
+  if(marker.open(QIODevice::ReadOnly)) {
     const auto saved=QJsonDocument::fromJson(marker.readAll()).object();
+    if(retry||!saved.contains("run_name")) {
+      dir=saved.value("export_directory").toString(dir);
+      name=saved.value("run_name").toString(saved.value("requested_run_name").toString(name));
+    }
     if(!saved.contains("run_name")&&saved.contains("requested_csv_layout")) {
       options.layout=saved["requested_csv_layout"]=="legacy42"?aero::CsvLayout::Legacy42:aero::CsvLayout::Compact11;
       options.radix=static_cast<aero::NumericRadix>(saved["requested_csv_radix"].toInt(16));
     }
-    marker.close();
   }
   const auto intent=retry?desktop::SessionExportIntent::Retry:desktop::SessionExportIntent::SelectedFormat;
   const auto target=desktop::sessionExportTarget(path,dir,name,options,intent);
@@ -156,11 +166,13 @@ void Window::exportFinalizedSession(const QString &path,bool retry) {
   }
   sessionSaveState="Writing CSVs…";statusBar()->showMessage(outputs.simplified());beginSaveProgress();if(csvFolderEdit)csvFolderEdit->setEnabled(false);if(runNameEdit)runNameEdit->setEnabled(false);
   auto watcher=new QFutureWatcher<desktop::SessionSaveResult>(this);
-  connect(watcher,&QFutureWatcher<desktop::SessionSaveResult>::finished,this,[this,watcher,dir=target.directory]{const auto result=watcher->result();savingSession=false;finishSaveProgress();sessionSaveState=result.error.isEmpty()?(result.incomplete?"Incomplete · CSVs saved":"Complete"):"Save failed";
+  connect(watcher,&QFutureWatcher<desktop::SessionSaveResult>::finished,this,[this,watcher,path,dir=target.directory]{const auto result=watcher->result();savingSession=false;finishSaveProgress();
+    if(!result.error.isEmpty())pendingCsvRetry=path;
+    else if(pendingCsvRetry==path)pendingCsvRetry.clear();
+    sessionSaveState=result.error.isEmpty()?(result.incomplete?"Incomplete · CSVs saved":"Complete"):"Save failed";
     if(csvFolderEdit)csvFolderEdit->setEnabled(true);if(runNameEdit)runNameEdit->setEnabled(true);
     toast(result.error.isEmpty()?QString("%1%2 saved: %3 Internal, %4 External records. Output: %5. Raw recording retained.%6")
       .arg(result.incomplete?"INCOMPLETE / recovered: ":"").arg(result.runName).arg(result.internal).arg(result.external).arg(dir).arg(!result.internal||!result.external?" Empty channels have header-only CSVs.":""):result.error+" — recording retained; retry save.");
-    if(result.error.isEmpty()){settings.setValue("nextRunName",desktop::suggestedRunName(dir));if(runNameEdit)runNameEdit->setText(settings.value("nextRunName").toString());}
     if(disconnectAfterSave){disconnectAfterSave=false;backend.acquisition.stop();applicationEvent("devices_disconnected");}
     refreshOperatorState();watcher->deleteLater();
   });

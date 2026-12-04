@@ -420,12 +420,14 @@ void Window::plotMonitorSelection() {
 
 void Window::refreshEngineeringTable() {
   if(!qualityTable) return;
-  const auto mappings=backend.mappings();const auto values=backend.liveValues(model.records,analysisChannel,analysisBus);
+  const auto mappings=backend.mappings();
+  const bool running=backend.replaySource || backend.acquisition.active();
+  const auto values=running?backend.liveValues(model.records,analysisChannel,analysisBus):std::vector<aero::LiveValue>{};
   for(unsigned row=0;row<mappings.size() && row<unsigned(qualityTable->rowCount());++row) {
     qualityTable->setRowHidden(int(row),!inWorkspace(mappings[row]));
     const auto value=row<values.size() ? values[row] : aero::LiveValue{};QStringList raw;
     for(unsigned i=0;i<value.rawCount;++i) raw<<hexword(value.raw[i]);
-    const QStringList liveCells={raw.isEmpty()?QString("—"):raw.join(' '),value.value ? QString::number(*value.value,'g',12)+(mappings[row].unit.empty()?QString():" "+QString::fromStdString(mappings[row].unit)) : "—",value.value ? QString("VALID · %1").arg(stamp(value.timestampNs)) : value.matched ? QString::fromUtf8(value.reason.data(),qsizetype(value.reason.size())) : trafficMismatch(mappings[row],analysisChannel,analysisBus)};
+    const QStringList liveCells={raw.isEmpty()?QString("—"):raw.join(' '),value.value ? QString::number(*value.value,'g',12)+(mappings[row].unit.empty()?QString():" "+QString::fromStdString(mappings[row].unit)) : "—",value.value ? QString("VALID · %1").arg(stamp(value.timestampNs)) : !running ? QString("Recording stopped") : value.matched ? QString::fromUtf8(value.reason.data(),qsizetype(value.reason.size())) : trafficMismatch(mappings[row],analysisChannel,analysisBus)};
     for(int offset=0;offset<liveCells.size() && 5+offset<qualityTable->columnCount();++offset) {
       const int column=5+offset;
       auto item=qualityTable->item(row,column);if(!item) {item=new QTableWidgetItem;qualityTable->setItem(row,column,item);}
@@ -483,11 +485,34 @@ void Window::plotPage() {
   const QList<QComboBox *> selectors={form.panel0Select,form.panel1Select,form.panel2Select,form.panel3Select};
   const QList<QPushButton *> expanders={form.panel0Expand,form.panel1Expand,form.panel2Expand,form.panel3Expand};
   const QList<QFrame *> cards={form.plotCard0,form.plotCard1,form.plotCard2,form.plotCard3};
-  form.addSignalButton->setVisible(false);form.restorePlotsButton->setText("Compare");form.restorePlotsButton->show();
-  for(int i=1;i<cards.size();++i)cards[i]->hide();
-  const auto expand=[cards,restore=form.restorePlotsButton](int selected){for(int i=0;i<cards.size();++i)cards[i]->setVisible(i==selected);restore->show();};
-  form.restorePlotsButton->setCheckable(true);connect(form.restorePlotsButton,&QPushButton::toggled,this,[cards](bool compare){for(int i=0;i<cards.size();++i)cards[i]->setVisible(i==0||compare);});
-  const auto updateTraces=[this,initial]{std::vector<unsigned> selected;for(auto plot:initial)if(plot->property("role").toString().isEmpty()&&plot->property("signalIndex").toInt()>=0)selected.push_back(plot->property("signalIndex").toUInt());backend.acquisition.setTraceSignals(selected);};
+  form.addSignalButton->setText("Add plot");
+  form.restorePlotsButton->setCheckable(true);
+  const auto updateTraces=[this,initial]{
+    std::vector<unsigned> selected;
+    for(int i=0;i<visiblePlotCount;++i) {
+      const auto plot=initial[i];
+      if(plot->property("role").toString().isEmpty()&&plot->property("signalIndex").toInt()>=0)
+        selected.push_back(plot->property("signalIndex").toUInt());
+    }
+    backend.acquisition.setTraceSignals(selected);
+  };
+  const auto showPlots=[this,form,cards,updateTraces] {
+    for(int i=0;i<cards.size();++i)cards[i]->setVisible(i<visiblePlotCount);
+    form.addSignalButton->setEnabled(visiblePlotCount<cards.size());
+    const QSignalBlocker block(form.restorePlotsButton);
+    form.restorePlotsButton->setChecked(visiblePlotCount>1);
+    form.restorePlotsButton->setText(visiblePlotCount>1?"Single plot":"Compare all");
+    updateTraces();
+    refreshDataViews();
+  };
+  connect(form.addSignalButton,&QPushButton::clicked,content,[this,showPlots,cards]{
+    if(visiblePlotCount<cards.size())++visiblePlotCount;
+    showPlots();
+  });
+  connect(form.restorePlotsButton,&QPushButton::toggled,content,[this,showPlots,cards](bool compare){
+    visiblePlotCount=compare?int(cards.size()):1;
+    showPlots();
+  });
   for(int i=0;i<initial.size();++i) {
     auto combo=selectors[i];combo->setAccessibleName(QString("Plot %1 signal").arg(i+1));
     combo->addItem("No signal",QString());
@@ -505,6 +530,7 @@ void Window::plotPage() {
     if(index<0 || !inWorkspace(mappings[index])){plotPanelIds[i].clear();index=-1;}
     combo->setCurrentIndex(qMax(0,combo->findData(plotPanelIds[i])));
     registerPlot(initial[i],i==0&&plotRawColumn>=0?"raw_column":"",index);
+    initial[i]->setProperty("plotPanel",i);
     if(i==0&&plotRawColumn>=0)initial[i]->setProperty("rawColumn",plotRawColumn);
     configureCursor(initial[i]);
     auto title=content->findChild<QLabel *>(QString("plotCard%1Title").arg(i));
@@ -516,7 +542,6 @@ void Window::plotPage() {
       plot->setProperty("role","");plot->setProperty("signalIndex",index);
       cursorAValue.reset();updateTitle();updateTraces();refreshDataViews();
     });
-    connect(expanders[i],&QPushButton::clicked,this,[expand,i]{expand(i);});
 
   }
   // One compact control row; the chart owns the remaining vertical space.
@@ -525,7 +550,6 @@ void Window::plotPage() {
   form.actionBarLayout->setContentsMargins(0,0,0,0);form.actionBarLayout->setSpacing(6);
   form.actionBar->setStyleSheet("QComboBox,QPushButton,QToolButton {padding:5px 8px;min-height:24px;border-radius:7px;}");
   form.panel0Controls->hide();
-  form.restorePlotsButton->hide();
   form.pausePlotsButton->hide();
   form.exportPlotButton->hide();
   form.actionBarLayout->insertWidget(1,form.panel0Select,1);
@@ -534,7 +558,7 @@ void Window::plotPage() {
   for(auto card:cards)if(auto l=qobject_cast<QVBoxLayout *>(card->layout()))l->setContentsMargins(4,4,4,4);
   form.plotsGrid->setContentsMargins(0,0,0,0);form.bodyLayout->setContentsMargins(0,0,0,0);
   form.cursorTools->layout()->setContentsMargins(0,0,0,0);form.cursorTools->setStyleSheet("QPushButton {padding:3px;min-height:18px;}");
-  updateTraces();
+  showPlots();
   configureAnalysisTools();
 
 }

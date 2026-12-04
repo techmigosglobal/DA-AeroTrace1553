@@ -45,6 +45,7 @@ int testStartupSplash(QApplication &app,const QString &directory,bool slow=false
   const auto animatedFirst=animated.grab();
   const auto staticFirst=stationary.grab();
   std::unique_ptr<Window> window;
+  bool motionDuringHandoffWait=false;
   QTimer::singleShot(slow?5500:300,&app,[&] {
     const auto animatedNext=animated.grab();
     const auto staticNext=stationary.grab();
@@ -68,16 +69,29 @@ int testStartupSplash(QApplication &app,const QString &directory,bool slow=false
           << "Centered: " << centered << "\nAnimated and static frames: " << motion
           << "\nMain window visible after splash: " << window->isVisible()
           << "\nReduced-motion preference honored: " << respectsPreference
+          << "\nAnimation during handoff wait: " << (slow||motionDuringHandoffWait)
           << "\nVisible duration ms: " << duration << '\n';
     }
     const bool timing=duration>=desktop::StartupSplash::minimumVisibleMs&&
       (slow?duration>=5400:duration<6000);
-    app.exit(centered&&motion&&version&&saved&&opened&&window->isVisible()&&respectsPreference&&timing?0:1);
+    app.exit(centered&&motion&&version&&saved&&opened&&window->isVisible()&&respectsPreference&&timing&&
+      (slow||motionDuringHandoffWait)?0:1);
     });
+    if(!slow) {
+      const auto openingFrame=animated.grab().toImage();
+      QTimer::singleShot(180,&animated,[&,openingFrame] {
+        motionDuringHandoffWait=animated.accessibleDescription()=="Opening operator workspace" &&
+          openingFrame!=animated.grab().toImage();
+      });
+    }
   });
   return app.exec();
 }
 }
+
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+#include "Extension.hpp"
+#endif
 
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
@@ -88,7 +102,6 @@ int main(int argc, char **argv) {
   std::optional<desktop::StartupSplash> splash;
   if(!QStandardPaths::isTestModeEnabled()) {
     splash.emplace(desktop::startupMotionEnabled());
-    splash->setStage("Initializing diagnostic storage…");
     splash->show();
     splash->repaint();
   }
@@ -97,6 +110,10 @@ int main(int argc, char **argv) {
   installApplicationCrashHandler();
   installApplicationQtLogging();
   std::set_terminate([]{try{if(auto error=std::current_exception())std::rethrow_exception(error);}catch(const std::exception &e){applicationEvent("unhandled_exception",QString::fromUtf8(e.what()));}catch(...){applicationEvent("unhandled_exception","Unknown C++ exception");}flushApplicationLogging();writeApplicationCrashDump();std::abort();});
+  if(splash) {
+    splash->setStage(desktop::StartupSplash::Stage::Interface);
+    splash->repaint();
+  }
   app.setWindowIcon(QIcon(":/icons/aerotrace.ico"));
   app.setStyle("Fusion");
   QPalette palette=app.palette();
@@ -120,7 +137,8 @@ int main(int argc, char **argv) {
     return result;
   };
   if(splash) {
-    splash->setStage("Loading operator workspace…");
+    splash->setStage(desktop::StartupSplash::Stage::Workspace);
+    splash->repaint();
     std::unique_ptr<Window> window;
     QTimer::singleShot(0,&app,[&] {
       try {window=std::make_unique<Window>();}
@@ -128,7 +146,6 @@ int main(int argc, char **argv) {
         app.exit(reportStartupFailure(&*splash,"Startup failed",QString::fromUtf8(error.what())));
         return;
       }
-      splash->setStage("Preparing live workspace…");
       splash->finishWhenReady([&] {
         window->showMaximized();
         splash->close();
@@ -152,6 +169,15 @@ int main(int argc, char **argv) {
   if(args.contains("--workflow-test") || args.contains("--smoke-test") || args.contains("--performance-test") || args.contains("--document-workflow-test") || (args.contains("--demo-workflow-test") || args.contains("--example-icd-workflow-test")) || args.contains("--operator-workflow-test")) QStandardPaths::setTestModeEnabled(true);
   Window window;
   window.show();
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  if(const auto i=args.indexOf("--docintel-extension-test"); i>=0) {
+    QTimer::singleShot(150,&window,[&,i] {
+      window.navigate(17);
+      app.exit(docintel::aerotrace::extension_smoke(&window,args.value(i+1),args.value(i+2),args.value(i+3))?0:1);
+    });
+    return runEventLoop();
+  }
+#endif
   if(!QStandardPaths::isTestModeEnabled()) window.showMaximized();
   if(args.contains("--manual-mapping-test")) {
     const auto i=args.indexOf("--manual-mapping-test");

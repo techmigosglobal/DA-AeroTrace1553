@@ -28,6 +28,19 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
   const auto dialog=content->findChild<QWidget *>("manualMappingHost");
   if(!dialog){desktop::saveManualDrafts(draftsBefore);check(false,"Manual mapping editor opened");return false;}
   QApplication::processEvents();
+  check(nav[12]->isVisible() && nav[6]->isHidden(),
+        "Signal Mappings stays available and Engineering & Plots stays hidden before publishing");
+  resize(900, height());
+  QApplication::processEvents();
+  const auto publishButton=dialog->findChild<QPushButton *>("publishManual");
+  check(publishButton && scroll->viewport()->rect().contains(
+        QRect(publishButton->mapTo(scroll->viewport(), QPoint{}), publishButton->size())),
+        "Publish is fully visible at the minimum workspace width");
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  check(assistantNavigation && assistantNavigation->isHidden(),
+        "The Assistant sidebar shortcut stays hidden before publishing");
+#endif
+  grab().save(directory+"/sidebar-before-publish.png");
   const auto button=[dialog](const char *name){return dialog->findChild<QPushButton *>(name);};
   const auto select=[](QWidget *root,const char *key,int value){
     if(auto input=root->findChild<QComboBox *>(key))input->setCurrentIndex(input->findData(value));
@@ -44,7 +57,37 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
 
   // Add two more fields so 3 expanded field cards are visible and editable together.
   button("addManualField")->click();
+  button("collapseAllManualFields")->click();
   button("addManualField")->click();
+  QApplication::processEvents();
+  {
+    const auto currentCards=cards();
+    check(currentCards.size()==3 &&
+      !currentCards[0]->findChild<QLineEdit *>("fieldNameEdit")->isVisible() &&
+      !currentCards[1]->findChild<QLineEdit *>("fieldNameEdit")->isVisible() &&
+       currentCards[2]->findChild<QLineEdit *>("fieldNameEdit")->isVisible(),
+      "Adding a field preserves collapsed cards and opens the new field");
+  }
+  button("collapseAllManualFields")->click();
+  auto duplicate=cards().value(1)?cards()[1]->findChild<QPushButton *>("duplicateManualField"):nullptr;
+  if(duplicate)duplicate->click();
+  QApplication::processEvents();
+  {
+    const auto currentCards=cards();
+    check(currentCards.size()==4 &&
+      !currentCards[0]->findChild<QLineEdit *>("fieldNameEdit")->isVisible() &&
+      !currentCards[1]->findChild<QLineEdit *>("fieldNameEdit")->isVisible() &&
+       currentCards[2]->findChild<QLineEdit *>("fieldNameEdit")->isVisible() &&
+      !currentCards[3]->findChild<QLineEdit *>("fieldNameEdit")->isVisible(),
+      "Duplicating a field opens only the copy and preserves collapsed cards");
+    if(currentCards.size()==4) {
+      QTimer::singleShot(0,this,[]{
+        if(auto confirm=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+          confirm->button(QMessageBox::Yes)->click();
+      });
+      currentCards[2]->findChild<QPushButton *>("removeManualField")->click();
+    }
+  }
   button("expandAllManualFields")->click();
   QApplication::processEvents();
   const auto allCards=cards();
@@ -74,7 +117,8 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
   configureCard(allCards[1],"Signed correction",3,1,0,{},{},"count","FFFE","-2");
   configureCard(allCards[2],"Pressure",4,2,0,{},{},"kPa","41480000","12.5");
   button("publishManual")->click();
-  check(backend.profile.empty(),"Wrong expected value and wrong word order block publication");
+  check(backend.profile.empty() && nav[6]->isHidden(),
+        "Failed validation keeps Engineering & Plots hidden");
   configureCard(allCards[0],"Temperature",2,0,0,"0.5","-10",degree,"0064","40");
   configureCard(allCards[2],"Pressure",4,2,1,{},{},"kPa","41480000","12.5");
   button("validateManual")->click();
@@ -82,6 +126,14 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
   button("publishManual")->click();
   check(backend.profile.size()==3 && manualRegistry["commands"].toArray().size()==1,"One publication persists all fields, 0-based words, and contiguous hex examples");
   if(backend.profile.size()!=3)return false;
+  check(nav[6]->isVisible() && nav[6]->accessibleName().contains("Engineering"),
+        "Successful publication reveals Engineering & Plots with an accessible name");
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  check(assistantNavigation && assistantNavigation->isVisible() &&
+        assistantNavigation->accessibleName()=="AeroTrace Assistant",
+        "Successful publication reveals the Assistant shortcut with an accessible name");
+#endif
+  grab().save(directory+"/sidebar-after-publish.png");
   dialog->grab().save(directory+"/mapping.png");
   {
     auto noHex=manualRegistry["commands"].toArray().at(0).toObject();
@@ -136,6 +188,24 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
     auto invalid=source;invalid.statusWord|=0x400;distinct&=!aero::decode(invalid,signal);
   }
   check(distinct,"Native decode rejects wrong count, direction and invalid status");
+  {
+    const auto base=manualRegistry["commands"].toArray().at(0).toObject();
+    const auto preset=[&](const QString &type,int width,int bit,const QString &order,const QString &hex,const QString &expected){
+      auto field=base["fields"].toArray()[0].toObject();
+      field["word"]=0;field["type"]=type;field["width"]=width;field["lsb"]=bit;field["order"]=order;
+      field["scale"]="1";field["offset"]="0";field.remove("formula");
+      field["examples"]=QJsonArray{QJsonObject{{"raw",hex},{"expected",expected}}};
+      auto command=base;command["fields"]=QJsonArray{field};
+      return desktop::checkManualMapping(command).error.isEmpty();
+    };
+    check(preset("float32",32,0,"MSW first","3F80 0000","1") &&
+          preset("float32",32,0,"LSW first","0000 3F80","1"),"IEEE 754 Float32 checks both word orders");
+    check(preset("float64",64,0,"MSW first","3FF0 0000 0000 0000","1") &&
+          preset("float64",64,0,"LSW first","0000 0000 0000 3FF0","1"),"IEEE 754 Float64 checks both word orders");
+    check(preset("signed",16,0,"","FFFE","-2") && preset("unsigned",1,3,"","0008","1") &&
+          desktop::formatManualHexWords("0008",1,2)=="0000000000001000",
+          "Signed integer, bit 3 and full-width binary use the same raw words");
+  }
 
   auto run=[&](const QString &name,bool hardware) {
     auto config=backend.captureConfig;
@@ -146,24 +216,37 @@ bool Window::manualMappingTest(const QString &directory,const QString &pdf,const
     backend.acquisition.setProfile(backend.profile);
     backend.selected=source;
     liveEngineering();
-    auto view=findChild<QDialog *>("liveEngineeringDialog");
-    auto charts=view?view->findChild<QListView *>("liveFieldCharts"):nullptr;
     const auto started=backend.acquisition.startConfigured(file,config,hardware?nullptr:
       std::make_unique<aero::QualificationSource>(200,std::make_shared<aero::QualificationCounter>(),true));
+    const bool liveTable=started && page==6 && qualityTable && wait([&]{
+      for(int i=0;i<3;++i){
+        const auto value=qualityTable->item(i,6);
+        if(!value||value->text().section(' ',0,0).toDouble()!=expected[i])return false;
+      }
+      return true;
+    });
+    check(liveTable && !findChild<QDialog *>("liveEngineeringDialog"),name+" updates Engineering Table without a popup");
+    liveEngineering(true);
+    auto view=content->findChild<QWidget *>("liveEngineeringPanel");
+    auto charts=view?view->findChild<QListView *>("liveFieldCharts"):nullptr;
     const auto drawn=started && charts && wait([&]{return charts->property("visibleTracesWithData").toInt()==3;});
-    std::array<double,3> actual{};bool values=drawn;
+    std::array<double,3> actual{};bool values=drawn,plottedValues=false;
     if(drawn) {
       const auto frame=backend.acquisition.liveFrame();
+      const auto &plot=frame->commandPlot;
+      plottedValues=plot&&plot->traces.size()==expected.size();
       for(unsigned i=0;i<3;++i) {
         const auto &value=frame->sourceValues[0][i];
         values&=value.value.has_value();actual[i]=value.value.value_or(0);
+        plottedValues=plottedValues&&!plot->traces[i].empty()&&plot->traces[i].back().second==expected[i];
       }
       view->grab().save(directory+"/"+name+"-charts.png");
     }
     check(drawn && values && actual==expected,name+" displays all three live conversions and charts");
+    check(plottedValues,name+" draws 40 degC, -2 count and 12.5 kPa from the converted samples");
     if(hardware && !started)check(false,QString::fromStdString(backend.acquisition.metrics(false).error));
     backend.stopRecording();
-    if(view)view->close();
+    navigate(6);
     check(!backend.acquisition.metrics(false).failed,name+" finalized cleanly");
   };
   run("simulator",false);

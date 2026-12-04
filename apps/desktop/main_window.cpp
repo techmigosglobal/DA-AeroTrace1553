@@ -22,7 +22,8 @@ Window::Window()
     setMinimumSize(900, 540);
     const auto available =
         QGuiApplication::primaryScreen()->availableGeometry();
-    sessionDir=settings.value("exportFolder",desktop::defaultExportDirectory()).toString();
+    sessionDir=desktop::recordingArchive();
+    QDir().mkpath(sessionDir);
     if(QFileInfo::exists(desktop::dataDirectory()+"/pending-icd-deletion.json")) {
       setProperty("icdDeletePending",true);
       QTimer::singleShot(0,this,&Window::resumeIcdDeletion);
@@ -87,18 +88,24 @@ Window::Window()
 
 Window::~Window(){
   tick.stop();configurationRetry.stop();++*replayGeneration;
+  cancelCsvPreviews(this);
   for(auto w:findChildren<QFutureWatcherBase *>())w->waitForFinished();
   backend.acquisition.stop();
+  finishCaptureReservation();
   for(auto view:findChildren<QAbstractItemView *>()) {
     if(view->selectionModel())QObject::disconnect(view->selectionModel(),nullptr,nullptr,nullptr);
   }
   // Views and their selection callbacks must die before the value-owned models/backend.
+  for(const auto &retired:retiredPages)delete retired.data();
   delete takeCentralWidget();
 }
 
 void Window::toast(QString text){ applicationEvent("operator_notice",text);statusBar()->showMessage(text, 8000); }
 
 void Window::navigate(int n){
+    if(page==desktop::csvViewerPage && content)cancelCsvPreviews(content);
+    if(page==6 && content && content->findChild<QWidget *>("liveEngineeringPanel"))
+      backend.acquisition.setCommandPlot({});
     QElapsedTimer navigationTime;
     navigationTime.start();
     applicationEvent("navigate","",{{"from",page},{"to",n}});
@@ -119,6 +126,7 @@ void Window::navigate(int n){
       }
     }
     plots.clear();
+    rtViews={};
     paneViews={};paneCounts={};monitorSplitter=nullptr;monitorWorkspace=nullptr;channelWindows={};tabMonitor=nullptr;rtLights={};rtDetail=nullptr;rtLegend=nullptr;runNameEdit=nullptr;csvFolderEdit=nullptr;outputPreview=nullptr;
     monitor = nullptr;
     scrub = nullptr;
@@ -138,15 +146,21 @@ void Window::navigate(int n){
     monitorStatus = nullptr;
     deviceTabs=nullptr;deviceTitles={};deviceStatuses={};selectedSummary=nullptr;monitorCsv=nullptr;
     sessionTable = nullptr;
+    recordButton=nullptr;
     const auto route=(n==7)?6:(n==11)?10:n;
     const QString routeTitle=route==4?"Monitor & Record":route==6?"Engineering & Plots":route==10?"Sessions & Replay":route==12?"Signal Mappings":names[route];
     updateShellHeading(route,routeTitle,subtitle(n));
 
-    if (auto old = scroll->widget()) {
+    auto old=scroll->widget();
+    if(!old)old=content;
+    if(old) {
       old->hide();
-      scroll->takeWidget()->deleteLater();
-    } else if(content) {
-      content->deleteLater();
+      for(auto view:old->findChildren<QAbstractItemView *>())
+        if(auto model=view->selectionModel())QObject::disconnect(model,nullptr,this,nullptr);
+      if(scroll->widget()==old)scroll->takeWidget();
+      retiredPages.removeIf([](const auto &widget){return widget.isNull();});
+      retiredPages.push_back(old);
+      old->deleteLater();
     }
     const bool stagedAnalysis=n==7 && backend.acquisition.active();
     content = new QWidget(stagedAnalysis?this:nullptr);
@@ -159,7 +173,7 @@ void Window::navigate(int n){
     headingForm.pageTitle->setText(names[n]);
     headingForm.pageSubtitle->setText(subtitle(n));
     headingForm.eyebrow->hide();headingForm.pageSubtitle->hide();headingForm.pageTitle->hide();
-    if(n==4 || n==12) heading->hide();
+    if(n==4 || n==12 || n==desktop::csvViewerPage || n==desktop::recordingSetupPage) heading->hide();
     titleActions = headingForm.pageActionsLayout;
     pageLayout->addWidget(heading);
     if(n==6 || n==7) {
@@ -230,9 +244,15 @@ void Window::navigate(int n){
     case 17:
       diagnostics();
       break;
+    case desktop::csvViewerPage:
+      pageLayout->addWidget(buildCsvViewerWidget(content),1);
+      break;
+    case desktop::recordingSetupPage:
+      recordingSetup();
+      break;
     }
     const auto formMs=navigationTime.elapsed();
-    if(n!=2 && n!=4 && n!=6 && n!=7 && n!=16) pageLayout->addStretch();
+    if(n!=2 && n!=4 && n!=6 && n!=7 && n!=16 && n!=desktop::csvViewerPage) pageLayout->addStretch();
     refreshDataViews();
     refreshOperatorState();
     const auto refreshMs=navigationTime.elapsed();
@@ -294,7 +314,7 @@ QString Window::subtitle(int n){
     return QStringList{
         "",
         "Connect to your DDC interface or continue a local recording.",
-        "Step 1 · Select DDC hardware or simulation mode, channels, and output folder.",
+        "Select DDC hardware or simulation mode and assign the capture channels.",
         "Live RT 00–31 bus activity grid.",
         "Step 2 · Capture MIL-STD-1553 bus traffic, view RT 00–31 matrix, inspect details, or export CSV.",
         "",
@@ -309,7 +329,9 @@ QString Window::subtitle(int n){
         "Export time-bounded CSV, JSON, or Engineering datasets with SHA-256 checksums.",
         "Inspect local security and product entitlements.",
         "Configure application, capture, and data settings.",
-        "Get help, run diagnostics, and check system health."}
+        "Get help, run diagnostics, and check system health.",
+        "Preview raw data, filter columns, convert values, or plot recorded data.",
+        "Choose the run name, CSV location, and export format."}
         .value(n);
   }
 
@@ -373,26 +395,8 @@ void Window::startCapture(){
       navigate(4);
       return;
     }
-    sessionSaveState.clear();
-    const auto selectedFolder=settings.value("exportFolder").toString().trimmed();
-    const auto output=QDir(selectedFolder.isEmpty()?desktop::defaultExportDirectory():selectedFolder).absolutePath();
-    if(!QDir().mkpath(output)){toast("Cannot create the selected recording folder.");return;}
-    QStorageInfo storage(output);
-    if (storage.bytesAvailable() < 100 * 1024 * 1024) {
-      toast("Insufficient free space: at least 100 MB is required.");
-      return;
-    }
-    auto runName=settings.value("nextRunName").toString().trimmed();
-    if(runName.isEmpty())runName=desktop::suggestedRunName(output);
-    if(const auto error=desktop::validateRunName(runName);!error.isEmpty()){toast(error);return;}
-    for(const auto &suffix:{"_EXT.csv","_INT.csv"})
-      if(QFileInfo::exists(QDir(output).filePath(runName+suffix))){toast("The output folder already contains this run name. Choose a new name.");return;}
-    settings.setValue("exportFolder",output);settings.setValue("nextRunName",runName);
-    currentFile = QDir(output)
-                      .filePath("Capture_" +
-                                QDateTime::currentDateTime().toString(
-                                    "yyyyMMdd_HHmmss_zzz") +
-                                ".atd");
+    const auto output=settings.value("exportFolder",desktop::defaultExportDirectory()).toString().trimmed();
+    const auto runName=settings.value("nextRunName","Run").toString().trimmed();
     std::array<bool, 4> enabled{};
     for (int ch = 1; ch <= 2; ++ch)
       for (int b = 0; b < 2; ++b)
@@ -408,22 +412,35 @@ void Window::startCapture(){
     }
     backend.captureConfig.enabled=enabled;
     backend.captureConfig.runId=applicationRunId().toStdString();
-    applicationEvent("capture_file","",{{"path",currentFile},{"hardware",backend.captureConfig.hardware},{"device_1",backend.captureConfig.logicalDevices[0]},{"device_2",backend.captureConfig.logicalDevices[1]}});
-    if(!backend.captureConfig.hardware)if(auto error=aero::validateSimulation(backend.captureConfig);!error.empty()){toast(QString::fromStdString(error));return;}
-      viewingReplayStatistics=false;rtDisplayPaused=false;
+    if(!backend.captureConfig.hardware) {
+      if(const auto error=aero::validateSimulation(backend.captureConfig);!error.empty()) {
+        toast(QString::fromStdString(error));return;
+      }
+    } else if(const auto error=backend.acquisition.setProfile(backend.captureMappings());!error.empty()) {
+      toast(QString::fromStdString(error));return;
+    }
+    finishCaptureReservation();
+    auto reservation=desktop::reserveRecording(output,runName,backend.captureConfig,desktop::csvOptions(settings));
+    if(!reservation.error.isEmpty()){toast(reservation.error);return;}
+    activeRun=std::move(reservation);
+    sessionSaveState.clear();
+    currentFile=activeRun.path;
+    applicationEvent("capture_file","",{{"path",currentFile},{"hardware",backend.captureConfig.hardware},
+      {"run_number",QString::number(activeRun.number)},{"device_1",backend.captureConfig.logicalDevices[0]},
+      {"device_2",backend.captureConfig.logicalDevices[1]}});
+    viewingReplayStatistics=false;rtDisplayPaused=false;
     if(backend.captureConfig.hardware) {
-      backend.captureConfig.enabled=enabled;
-      if(const auto error=backend.acquisition.setProfile(backend.captureMappings());!error.empty()) {toast(QString::fromStdString(error));return;}
       connectionIsRecording=true;connecting=true;
       connectionFuture=backend.acquisition.beginConfigured(std::filesystem::path(currentFile.toStdWString()),backend.captureConfig);
       refreshOperatorState();return;
     }
     ++*replayGeneration;replaySeekPending=false;replayActivity={};
     if (!backend.startRecording(std::filesystem::path(currentFile.toStdWString()), enabled)) {
-      toast(QString::fromStdString(backend.acquisition.metrics(false).error));
+      const auto error=QString::fromStdString(backend.acquisition.metrics(false).error);
+      finishCaptureReservation();
+      toast(error);
       return;
     }
-    if(auto error=desktop::describeSession(currentFile,backend.captureConfig,runName,desktop::csvOptions(settings));!error.isEmpty())toast(error);
     preserveSessionConnection(currentFile);
     model.records.clear();
     model.refresh();
@@ -431,6 +448,10 @@ void Window::startCapture(){
     stateBadge->setText("● RECORDING");
     eventText = backend.captureConfig.hardware ? "DDC receive-only capture started" : "Simulator capture started";
     navigate(4);
+  }
+
+void Window::finishCaptureReservation() {
+    if(const auto error=desktop::finishRecording(activeRun);!error.isEmpty())toast(error);
   }
 
 void Window::toggleCapture(){
@@ -442,7 +463,6 @@ void Window::toggleCapture(){
   }
 
 void Window::updateLive(){
-    if(backend.acquisition.active())inference.pauseForCapture();
     QElapsedTimer updateElapsed;updateElapsed.start();
     const unsigned viewStage=page==4?(rtGrouped?0:1):page==7?2:3;
     struct ObserveUpdate {aero::TimingHistogram &h;QElapsedTimer &t;unsigned mode;~ObserveUpdate(){const auto ns=t.nsecsElapsed();h.observe(ns);desktop::updateStages[mode].observe(ns);}} observeUpdate{guiUpdateTiming,updateElapsed,viewStage};
@@ -519,11 +539,13 @@ void Window::closeEvent(QCloseEvent *e){
     persistMonitorWorkspace();
     automaticHeld=true;
     if(savingSession){toast("Wait for Stop & save to finish before closing.");e->ignore();return;}
+    cancelCsvPreviews(this);
     if(backend.acquisition.active()||connecting){
       e->ignore();if(closingCapture)return;closingCapture=true;statusBar()->showMessage("Closing: stopping capture and preserving the complete recording…");backend.acquisition.requestStop();
       auto watcher=new QFutureWatcher<void>(this);connect(watcher,&QFutureWatcher<void>::finished,this,[this,watcher]{if(connectionFuture.valid())connectionFuture.get();connecting=false;closingCapture=false;watcher->deleteLater();QTimer::singleShot(0,this,&QWidget::close);});watcher->setFuture(QtConcurrent::run([this]{backend.acquisition.stop();}));return;
     }
     if(closingCapture){e->ignore();return;}
+    finishCaptureReservation();
     applicationEvent("workspace_closed","",{{"capture",currentFile},{"recorded",double(backend.acquisition.metrics(false).recorded)},{"capture_error",QString::fromStdString(backend.acquisition.metrics(false).error)}});
     settings.sync();
     e->accept();

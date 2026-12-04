@@ -148,6 +148,63 @@ int main(int argc,char **argv) {
     CHECK(QFile::remove(formatOutput+"/run3_hex_INT.csv"));
     CHECK(desktop::exportSession(formats,formatOutput,{},"run4",hex,desktop::SessionExportIntent::SelectedFormat).error.isEmpty());
     CHECK(QFileInfo::exists(formatOutput+"/run3_hex_INT.csv")&&contents(formats)==rawBefore);
+    const auto runFolder=temp.path()+"/numbered";
+    const auto otherFolder=temp.path()+"/numbered-other";
+    CHECK(desktop::nextRunNumber(runFolder)==1&&desktop::nextRunNumber(otherFolder)==1);
+    auto cancelled=desktop::reserveRecording(runFolder,"Bench",config,hex);
+    CHECK(cancelled.error.isEmpty()&&cancelled.number==1);
+    CHECK(!desktop::reserveRecording(runFolder,"Other",config,hex).error.isEmpty());
+    CHECK(desktop::finishRecording(cancelled).isEmpty()&&desktop::nextRunNumber(runFolder)==1);
+    auto run=desktop::reserveRecording(runFolder,"Bench",config,octal);
+    CHECK(run.error.isEmpty()&&run.number==1);
+    const auto archived=run.path;
+    CHECK(writer.open(std::filesystem::path(archived.toStdWString()))&&writer.append(record)&&writer.close());
+    CHECK(!desktop::recoverableSessions({QFileInfo(archived).absolutePath()}).contains(archived));
+    CHECK(desktop::finishRecording(run).isEmpty());
+    CHECK(desktop::nextRunNumber(runFolder)==2&&desktop::nextRunNumber(otherFolder)==1);
+    CHECK(desktop::recoverableSessions({QFileInfo(archived).absolutePath()}).contains(archived));
+    QFile collision(runFolder+"/Bench_0001_INT.csv");
+    CHECK(collision.open(QIODevice::WriteOnly)&&collision.write("unrelated bytes")==15);
+    collision.close();
+    CHECK(!desktop::exportSession(archived,runFolder,{},"Bench_0001").error.isEmpty());
+    CHECK(contents(collision.fileName())=="unrelated bytes"&&desktop::nextRunNumber(runFolder)==2);
+    CHECK(collision.remove());
+    bool csvOnlyDuringWrite=false;
+    const auto managed=desktop::exportSession(archived,runFolder,{},"Bench_0001",hex,desktop::SessionExportIntent::Retry,
+      [&](desktop::SessionSavePhase phase) {
+        if(phase==desktop::SessionSavePhase::Writing)
+          csvOnlyDuringWrite=QDir(runFolder).entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot).isEmpty();
+      });
+    CHECK(managed.error.isEmpty()&&managed.run==1&&managed.external==1&&managed.internal==0&&csvOnlyDuringWrite);
+    CHECK(contents(runFolder+"/Bench_0001_EXT.csv").contains("0o"));
+    CHECK(QDir(runFolder).entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot)==QStringList({"Bench_0001_EXT.csv","Bench_0001_INT.csv"}));
+    const auto archiveFolder=QFileInfo(archived).absolutePath();
+    CHECK(QDir(archiveFolder).exists()&&QFileInfo(archived+".export.json").isFile());
+    auto crash=desktop::reserveRecording(runFolder,"Bench",config,hex);
+    CHECK(crash.error.isEmpty()&&crash.number==2);
+    CHECK(writer.open(std::filesystem::path(crash.path.toStdWString()))&&writer.append(record)&&writer.close());
+    crash.lock.reset();
+    auto following=desktop::reserveRecording(runFolder,"Bench",config,hex);
+    CHECK(following.error.isEmpty()&&following.number==3);
+    CHECK(desktop::finishRecording(following).isEmpty());
+    auto independent=desktop::reserveRecording(otherFolder,"Bench",config,hex);
+    CHECK(independent.error.isEmpty()&&independent.number==1&&desktop::finishRecording(independent).isEmpty());
+
+    const auto alternateVolume=qEnvironmentVariable("AEROTRACE_TEST_CSV_VOLUME");
+    if(!alternateVolume.isEmpty()) {
+      QTemporaryDir otherDrive(QDir(alternateVolume).filePath("aerotrace-test-XXXXXX"));
+      CHECK(otherDrive.isValid());
+      const auto target=otherDrive.filePath("csv");
+      auto crossVolume=desktop::reserveRecording(target,"Across drives",config,hex);
+      CHECK(crossVolume.error.isEmpty());
+      CHECK(QStorageInfo(QFileInfo(crossVolume.path).absolutePath()).device()!=QStorageInfo(target).device());
+      const auto capture=crossVolume.path;
+      CHECK(writer.open(std::filesystem::path(capture.toStdWString()))&&writer.append(record)&&writer.close());
+      CHECK(desktop::finishRecording(crossVolume).isEmpty());
+      CHECK(desktop::exportSession(capture,target,{},"Across drives_0001").error.isEmpty());
+      CHECK(QDir(target).entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot).size()==2);
+    }
+
     const auto interrupted=temp.path()+"/interrupted.atd";
     CHECK(QFile::copy(formats,interrupted));QFile tail(interrupted);CHECK(tail.open(QIODevice::Append));tail.write("partial");tail.close();
     const auto recoverable=desktop::recoverableSessions({temp.path()});

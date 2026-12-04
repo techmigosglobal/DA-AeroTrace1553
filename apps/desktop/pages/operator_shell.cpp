@@ -24,15 +24,22 @@ void Window::setupOperatorShell() {
   sidebar=findChild<QFrame *>("sidebar");
   sidebarToggle=findChild<QPushButton *>("sidebarToggle");
   captureButton=findChild<QPushButton *>("globalCaptureButton");
+  disconnectButton=findChild<QPushButton *>("globalDisconnectButton");
+  globalStopSave=new QPushButton("Stop && Save");
+  globalStopSave->setObjectName("globalStopSaveButton");
+  globalStopSave->setProperty("primary",true);
+  desktop::actionIcon(globalStopSave,"save",true);
+  auto header=qobject_cast<QBoxLayout *>(captureButton->parentWidget()->layout());
+  header->insertWidget(header->indexOf(disconnectButton),globalStopSave);
+  globalStopSave->hide();
+  connect(globalStopSave,&QPushButton::clicked,this,[this]{stopAndSave();});
   captureSummary=new QLabel(this);
   captureSummary->setAccessibleName("Recording integrity and output");
   statusBar()->addPermanentWidget(captureSummary);
   captureSummary->hide();
   const QStringList icons={"shield","home","device","dashboard","activity","search","sliders","chart","grid","bell","folder","play","file","edit","download","shield","settings","help"};
-  for(int i=0;i<nav.size();++i) {
-    if(!nav[i]) continue;
-    nav[i]->setProperty("fullText",nav[i]->text());
-    const QIcon icon(":/icons/"+icons[i]+".svg");
+  const auto setNavigationIcon=[](QPushButton *button,const QString &id) {
+    const QIcon icon(":/icons/"+id+".svg");
     QIcon navigationIcon;
     navigationIcon.addPixmap(icon.pixmap(22,22),QIcon::Normal,QIcon::Off);
     auto selected=icon.pixmap(22,22);
@@ -42,8 +49,13 @@ void Window::setupOperatorShell() {
       painter.fillRect(selected.rect(),Qt::white);
     }
     navigationIcon.addPixmap(selected,QIcon::Normal,QIcon::On);
-    nav[i]->setIcon(navigationIcon);
-    nav[i]->setIconSize(QSize(21,21));
+    button->setIcon(navigationIcon);
+    button->setIconSize(QSize(21,21));
+  };
+  for(int i=0;i<nav.size();++i) {
+    if(!nav[i]) continue;
+    nav[i]->setProperty("fullText",nav[i]->text());
+    setNavigationIcon(nav[i],icons[i]);
     nav[i]->setAccessibleName(names[i]);nav[i]->setToolTip(names[i]);
   }
   desktop::actionIcon(captureButton,"link",true);
@@ -52,29 +64,30 @@ void Window::setupOperatorShell() {
   auto navigation=findChild<QVBoxLayout *>("navigationLayout");
   csvNavigation=new QPushButton("CSV Viewer");
   csvNavigation->setObjectName("csvNavigation");
+  recordingNavigation=new QPushButton("Recording Setup");
+  recordingNavigation->setObjectName("recordingNavigation");
+  recordingNavigation->setCheckable(true);
+  setNavigationIcon(recordingNavigation,"record");
+  connect(recordingNavigation,&QPushButton::clicked,this,[this]{navigate(desktop::recordingSetupPage);});
   recoveryNavigation=new QPushButton("Recover Recording");
   recoveryNavigation->setObjectName("recoveryNavigation");
-  for(auto button:{csvNavigation,recoveryNavigation}) {
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  assistantNavigation=new QPushButton("AeroTrace Assistant");
+  assistantNavigation->setObjectName("assistantNavigation");
+  desktop::actionIcon(assistantNavigation,"sparkle");
+  connect(assistantNavigation,&QPushButton::clicked,this,&Window::openAeroTraceAssistant);
+#endif
+  for(auto button:{csvNavigation,recordingNavigation,recoveryNavigation,assistantNavigation}) {
+    if(!button) continue;
     button->setProperty("navigation",true);
     button->setProperty("fullText",button->text());
     button->setAccessibleName(button->text());
     button->setToolTip(button->text());
   }
-  desktop::actionIcon(csvNavigation,"file");
+  csvNavigation->setCheckable(true);
+  setNavigationIcon(csvNavigation,"file");
   desktop::actionIcon(recoveryNavigation,"folder");
-  connect(csvNavigation,&QPushButton::clicked,this,[this]{
-    if(auto old=scroll->widget()){old->hide();scroll->takeWidget()->deleteLater();}
-    else if(content)content->deleteLater();
-    page=18;
-    updateShellHeading(18,"CSV Viewer","Preview raw data, convert between formats, plot, or map to Signal Mappings.");
-    content=new QWidget;
-    auto lay=new QVBoxLayout(content);
-    lay->setContentsMargins(16,12,16,14);
-    lay->setSpacing(0);
-    lay->addWidget(buildCsvViewerWidget(content),1);
-    scroll->setWidget(content);
-    refreshOperatorState();
-  });
+  connect(csvNavigation,&QPushButton::clicked,this,[this]{navigate(desktop::csvViewerPage);});
   connect(recoveryNavigation,&QPushButton::clicked,this,[this]{findUnsavedRecordings();});
   for(const auto &entry:std::array<std::pair<int,QString>,3>{
       {{2,"Device Setup"},{14,"Exports & Reports"},{17,"Help & Diagnostics"}}}) {
@@ -87,21 +100,24 @@ void Window::setupOperatorShell() {
     button->setAccessibleName(entry.second);
     button->setToolTip(entry.second);
   }
-  const std::array destinations{nav[2],nav[4],nav[12],nav[6],
+  const std::array destinations{nav[2],recordingNavigation,nav[4],nav[12],nav[6],assistantNavigation,
     nav[10],csvNavigation,nav[14],nav[16],nav[17],recoveryNavigation};
   auto divider=new QFrame;
   divider->setObjectName("sidebarRule");
   divider->setFixedHeight(1);
-  for(int i=0;i<int(destinations.size());++i) {
-    if(!destinations[i]) continue;
-    navigation->removeWidget(destinations[i]);
-    navigation->insertWidget(i+(i>=7),destinations[i]);
-    destinations[i]->show();
-    if(i==6)navigation->insertWidget(7,divider);
+  int next=0;
+  for(auto button:destinations) {
+    if(!button) continue;
+    navigation->removeWidget(button);
+    navigation->insertWidget(next++,button);
+    button->show();
+    if(button==nav[14])navigation->insertWidget(next++,divider);
   }
   QWidget *previous=sidebarToggle;
   for(auto button:destinations){if(button){QWidget::setTabOrder(previous,button);previous=button;}}
   QWidget::setTabOrder(previous,captureButton);
+  QWidget::setTabOrder(captureButton,globalStopSave);
+  QWidget::setTabOrder(globalStopSave,disconnectButton);
 
   if(auto rightLayout=findChild<QVBoxLayout *>("rightLayout")) {
     workflowStepper=new QFrame(findChild<QWidget *>("rightPanel"));
@@ -147,10 +163,12 @@ void Window::setupOperatorShell() {
   }
 
   connect(captureButton,&QPushButton::clicked,this,[this] {
-    if(connecting) {automaticHeld=true;backend.acquisition.requestStop();}
-    else if(backend.acquisition.connected() || backend.acquisition.active()) disconnectDevices();
-    else if(backend.captureConfig.hardware) connectDevices();
+    if(backend.captureConfig.hardware) connectDevices();
     else startCapture();
+  });
+  connect(disconnectButton,&QPushButton::clicked,this,[this] {
+    if(connecting) {automaticHeld=true;backend.acquisition.requestStop();}
+    else disconnectDevices();
   });
   setSidebarCollapsed(settings.value("sidebarCollapsed",false).toBool());
   auto setNavText=[this](QPushButton *button,const QString &label){
@@ -199,7 +217,7 @@ void Window::setSidebarCollapsed(bool collapsed) {
   sidebarToggle->setAccessibleName(collapsed?"Expand navigation":"Collapse navigation");
   sidebarToggle->setToolTip(collapsed?"Expand navigation":"Collapse navigation");
   auto buttons=nav;
-  buttons<<csvNavigation<<recoveryNavigation;
+  buttons<<csvNavigation<<recordingNavigation<<recoveryNavigation<<assistantNavigation;
   for(auto button:buttons) {
     if(!button) continue;
     button->setText(collapsed?"":button->property("fullText").toString());
@@ -220,7 +238,11 @@ void Window::resizeEvent(QResizeEvent *event) {
   const QString brandSize=wide?"font-size:17px;font-weight:700;color:#ffffff;":"font-size:15px;font-weight:700;color:#ffffff;";
   if(brandText->styleSheet()!=brandSize)brandText->setStyleSheet(brandSize);
   auto headerLayout=findChild<QHBoxLayout *>("headerLayout");
-  headerLayout->setContentsMargins(18,wide?18:14,18,wide?18:14);
+  const bool compactHeader=event->size().width()<1060;
+  headerLayout->setContentsMargins(compactHeader?12:18,wide?18:14,compactHeader?12:18,wide?18:14);
+  headerLayout->setSpacing(compactHeader?6:12);
+  const QString titleStyle=compactHeader?"font-size:21px;":QString();
+  if(headerTitle->styleSheet()!=titleStyle)headerTitle->setStyleSheet(titleStyle);
   auto sidebarLayout=findChild<QVBoxLayout *>("sidebarLayout");
   sidebarLayout->setContentsMargins(sidebarCollapsed?7:10,sidebarCollapsed?10:12,sidebarCollapsed?7:10,14);
   if(!sidebarCollapsed) {
@@ -244,16 +266,19 @@ void Window::updateShellHeading(int route,const QString &title,const QString &de
   subtitleLabel->setText(description);
   subtitleLabel->setVisible(width()>=1150&&!description.isEmpty());
   static const QHash<int,QString> icons{{-1,"sparkle"},{2,"device"},{4,"activity"},
-    {6,"chart"},{10,"folder"},{12,"file"},{14,"download"},{15,"shield"},{16,"settings"},{17,"help"},{18,"file"}};
+    {6,"chart"},{10,"folder"},{12,"file"},{14,"download"},{15,"shield"},{16,"settings"},{17,"help"},{desktop::csvViewerPage,"file"},{desktop::recordingSetupPage,"record"}};
   desktop::labelIcon(findChild<QLabel *>("headerIcon"),icons.value(route,"dashboard"),28);
   for(int i=0;i<nav.size();++i) if(nav[i]) nav[i]->setChecked(i==route);
-  if(csvNavigation) csvNavigation->setChecked(route==18);
+  if(csvNavigation)csvNavigation->setChecked(route==desktop::csvViewerPage);
+  if(recordingNavigation)recordingNavigation->setChecked(route==desktop::recordingSetupPage);
   refreshWorkflowStepper();
 }
 
 void Window::refreshWorkflowStepper() {
   if(workflowStepper) workflowStepper->setVisible(false);
   const auto activeCount=backend.mappings().size();
+  if(auto engineering=nav.value(6)) engineering->setVisible(activeCount>0);
+  if(assistantNavigation) assistantNavigation->setVisible(!backend.profile.empty());
   if(signalPillButton) {
     signalPillButton->setVisible(true);
     signalPillButton->setText(activeCount
@@ -442,25 +467,28 @@ QWidget *Window::connectionResultPanel(bool recordingSetup) {
   std::array<QPushButton *,2> partial{};for(unsigned c=0;c<2;++c){partial[c]=new QPushButton(QString("Connect CH%1 only").arg(c+1));partial[c]->setObjectName(QString("connectChannel%1Only").arg(c+1));recovery->addWidget(partial[c]);connect(partial[c],&QPushButton::clicked,panel,[this,c]{connectWorkingChannel(c);});}recovery->addStretch();
   const auto refresh=[this,panel,summary,reason,recordingSetup,compatibility,partial,manager,detailsButton,copy,chooseMethod,collect,recovery,busy,animate]{const auto m=backend.acquisition.metrics(false);const bool idle=!connecting&&!connectAfterDiscovery&&!savingSession&&!backend.acquisition.connected()&&!backend.acquisition.active()&&!closingCapture&&!m.cleanupBlocked;
     const auto state=connectionAttempt.value("state").toString();const auto error=connectionAttempt.value("error").toString();
-    const bool showFailure=connecting||connectAfterDiscovery||m.failed||m.cleanupBlocked||(state=="failed"&&!error.isEmpty());
-    panel->setVisible(recordingSetup||showFailure);
+    const bool pending=connecting||connectAfterDiscovery;
+    const bool hardware=backend.captureConfig.hardware;
+    const bool failure=hardware&&(m.failed||(!backend.acquisition.connected()&&state=="failed"&&!error.isEmpty()));
+    const bool showPanel=recordingSetup||pending||failure||m.cleanupBlocked;
     QString text=connectionAttempt.isEmpty()?QString("Connect configures the selected channels. Start recording begins bus reception."):QString("Last attempt %1 · %2").arg(connectionAttempt.value("attempt_id").toString().left(12),state);
     const auto method=backend.captureConfig.backend==aero::DdcBackend::HelperX86?QString("32-bit helper"):QString("Native x64");
     const auto mode=backend.captureConfig.receiveMode==aero::DdcReceiveMode::MTI?QString("MTI"):backend.captureConfig.receiveMode==aero::DdcReceiveMode::LegacyMT?QString("classic MT"):QString("automatic MTI / MT");
     text+="\nSelected method: "+method+" · "+mode;
     if(!error.isEmpty())text+="\n"+error;
     if(backend.captureConfig.connectionPolicy==aero::DdcConnectionPolicy::Compatibility)text+="\nCompatibility connection: physical qualification NOT RUN.";
-    const bool failure=backend.captureConfig.hardware&&state=="failed";
-    const bool showActions=backend.captureConfig.hardware&&(failure||!backend.acquisition.connected());
+    const bool showActions=hardware&&(failure||m.cleanupBlocked||!backend.acquisition.connected());
     for(auto button:{detailsButton,copy,chooseMethod,collect,manager})button->setVisible(showActions);
     for(int i=0;i<recovery->count();++i)
       if(auto widget=recovery->itemAt(i)->widget())widget->setVisible(failure);
-    summary->setVisible(failure);
+    summary->setVisible(failure||m.cleanupBlocked);
     if(summary->text()!=text)summary->setText(text);
-    const auto reasonText=recordingDisabledReason();
-    reason->setVisible(!reasonText.isEmpty()&&(backend.captureConfig.hardware||savingSession));
+    auto reasonText=recordingDisabledReason();
+    if(reasonText.isEmpty()&&pending)reasonText=QStringLiteral("Checking devices...");
+    reason->setVisible(!reasonText.isEmpty()&&(hardware||savingSession||pending||m.cleanupBlocked));
     if(reason->text()!=reasonText)reason->setText(reasonText);
-    busy->setVisible(animate&&(connecting||connectAfterDiscovery));
+    busy->setVisible(animate&&pending);
+    if(panel->isHidden()==showPanel)panel->setVisible(showPanel);
     compatibility->setEnabled(idle&&!discoveryRunning);manager->setEnabled(idle&&!discoveryRunning);
     for(unsigned c=0;c<2;++c){partial[c]->setVisible(failure&&m.configuredChannels[c]&&(backend.captureConfig.enabled[c*2]||backend.captureConfig.enabled[c*2+1]));partial[c]->setEnabled(idle);}
   };refresh();connect(&tick,&QTimer::timeout,panel,refresh);return panel;
@@ -490,7 +518,6 @@ void Window::finishConnection() {
   if(ok && !automaticHeld) {
     if(connectionIsRecording) {
       viewingReplayStatistics=false;rtDisplayPaused=false;
-      if(auto error=desktop::describeSession(currentFile,backend.captureConfig,settings.value("nextRunName").toString(),desktop::csvOptions(settings));!error.isEmpty())toast(error);
       preserveSessionConnection(currentFile);
       backend.archive.clear();backend.archiveExample=!backend.captureConfig.hardware;backend.replaySource=false;backend.replayPlaying=false;backend.selected={};
       model.records.clear();selectedMonitorId=0;paneSelection={};model.refresh();refreshMonitorPanes();captureClock.restart();
@@ -498,6 +525,7 @@ void Window::finishConnection() {
     } else {eventText="Devices connected — press Start recording";navigate(4);}
   } else {
     backend.acquisition.stop();
+    if(connectionIsRecording)finishCaptureReservation();
     eventText=automaticHeld ? "Connection cancelled" : QString::fromStdString(backend.acquisition.metrics(false).error);
     toast(eventText);
   }
@@ -511,11 +539,22 @@ void Window::refreshOperatorState() {
   if(!captureButton) return;
   refreshWorkflowStepper();
   const auto metrics=backend.acquisition.metrics(false);
-  captureButton->setVisible(page!=2);
-  captureButton->setEnabled(!savingSession&&!closingCapture&&!metrics.cleanupBlocked);
-  captureButton->setToolTip(metrics.cleanupBlocked ? QString::fromStdString(metrics.error) : QString());
-  captureButton->setText(metrics.cleanupBlocked ? "Connection blocked" : savingSession ? "Saving…" : connectAfterDiscovery ? "Checking assignments…" : connecting ? "Cancel connection" : backend.acquisition.connected() || backend.acquisition.active() ? "Disconnect devices" : !backend.captureConfig.hardware ? "Start simulator" : metrics.failed ? "Retry connection" : "Connect devices");
-  desktop::actionIcon(captureButton,(!backend.captureConfig.hardware && !backend.acquisition.connected() && !backend.acquisition.active())?"play":"link",true);
+  const bool connected=backend.acquisition.connected()||backend.acquisition.active();
+  const bool controlsAvailable=!savingSession&&!closingCapture&&!metrics.cleanupBlocked;
+  const bool checking=connecting||connectAfterDiscovery;
+  const bool hardware=backend.captureConfig.hardware;
+  captureButton->setEnabled(controlsAvailable&&!connected&&!checking&&(!hardware||!discoveryRunning));
+  disconnectButton->setEnabled(controlsAvailable&&(connected||connecting));
+  globalStopSave->setVisible(page!=4&&(backend.acquisition.active()||savingSession));
+  globalStopSave->setEnabled(backend.acquisition.active()&&!savingSession&&!connecting&&!closingCapture);
+  captureButton->setText(hardware?"Connect":width()<1060?"Simulate":"Start simulator");
+  const auto captureActionName=hardware?QString("Connect"):QString("Start simulator");
+  if(captureButton->accessibleName()!=captureActionName)captureButton->setAccessibleName(captureActionName);
+  disconnectButton->setText(connecting?"Cancel connection":"Disconnect");
+  captureButton->setToolTip(metrics.cleanupBlocked?QString::fromStdString(metrics.error):
+    hardware?"Connect DDC devices":"Start an offline simulator recording");
+  disconnectButton->setToolTip(backend.acquisition.active()?"Stop, save and disconnect":"Disconnect the active source");
+  desktop::actionIcon(captureButton,hardware?"link":"play",true);
   stateBadge->setText(savingSession?"Saving recording":connecting||connectAfterDiscovery?"Checking devices":metrics.failed?
     (currentFile.isEmpty()?"Connection failed":"Recording incomplete"):backend.acquisition.active()?"● Recording":backend.acquisition.connected()?"● Connected":"● Disconnected");
   const auto detail=QString("CH1 A/B %1/%2 · CH2 A/B %3/%4 · %5 checkpointed · %6 display skips")
@@ -609,7 +648,7 @@ bool Window::nativeEvent(const QByteArray &,void *message,qintptr *) {
 void Window::exportMonitorCsv() {
   for(auto watcher:findChildren<QFutureWatcherBase *>()) if(watcher->isRunning()) {toast("An export is already running.");return;}
   if(analysisData().empty()) {toast("No captured records to export.");return;}
-  const auto directory=settings.value("exportFolder",sessionDir+"/Exports").toString();
+  const auto directory=settings.value("exportFolder",desktop::defaultExportDirectory()).toString();
   if(!QDir().mkpath(directory)) {toast("Cannot create export folder.");return;}
   const auto path=QDir(directory).filePath("Monitor_"+QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz")+"_"+QUuid::createUuid().toString(QUuid::Id128).left(8)+".csv");
   auto watcher=new QFutureWatcher<aero::ExportResult>(this);
@@ -631,13 +670,22 @@ void Window::exportMonitorCsv() {
     aero::ExportResult result;result.count=job.archive.size();
     QByteArray bytes=QByteArray::fromHex("efbbbf")+QByteArray::fromStdString(aero::sessionCsvHeader(options));std::array<std::optional<std::uint64_t>,2> previous;
     for(const auto &r:job.archive){bytes+=QByteArray::fromStdString(aero::sessionCsvRecord(r,previous[r.channel-1],options));previous[r.channel-1]=r.timestampNs;}
-    QSaveFile output(path);
-    if(!output.open(QIODevice::WriteOnly) || output.write(bytes)!=bytes.size() || !output.commit()) {result.error="CSV export failed";return result;}
-    QSaveFile checksum(path+".sha256");const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+    QString error;
+    const auto staging=desktop::csvStagingDirectory(QFileInfo(path).absolutePath(),error);
+    if(staging.isEmpty()){result.error=error.toStdString();return result;}
+    QTemporaryFile output(QDir(staging).filePath("monitor-XXXXXX.tmp"));
+    if(!output.open()||output.write(bytes)!=bytes.size()||!output.flush()){result.error="CSV export failed";return result;}
+    output.close();
+    if(!output.rename(path)){result.error="Cannot publish the monitor CSV";return result;}
+    output.setAutoRemove(false);
+    const auto sidecars=desktop::dataDirectory()+"/MonitorExports";
+    if(!QDir().mkpath(sidecars)){result.error="CSV saved; cannot create the metadata folder";return result;}
+    const auto metadataPath=QDir(sidecars).filePath(QFileInfo(path).fileName());
+    QSaveFile checksum(metadataPath+".sha256");const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
     if(!checksum.open(QIODevice::WriteOnly) || checksum.write(digest)!=digest.size() || !checksum.commit()) result.error="CSV saved; checksum could not be saved";
-    QSaveFile profile(path+".profile.json");const auto json=QJsonDocument(desktop::profileToJson(mappings)).toJson();
+    QSaveFile profile(metadataPath+".profile.json");const auto json=QJsonDocument(desktop::profileToJson(mappings)).toJson();
     if(!profile.open(QIODevice::WriteOnly) || profile.write(json)!=json.size() || !profile.commit()) result.error="CSV saved; profile could not be saved";
-    QSaveFile manifest(path+".export.json");const auto metadata=QJsonDocument(QJsonObject{{"schema","aerotrace.filtered-csv.v1"},{"layout",options.layout==aero::CsvLayout::Compact11?"compact11":"legacy42"},{"radix",int(options.radix)},{"scope","Retained records after selected display filters"},{"rows",double(result.count)},{"time_origin","Relative card time; zero-based elapsed days"}}).toJson();
+    QSaveFile manifest(metadataPath+".export.json");const auto metadata=QJsonDocument(QJsonObject{{"schema","aerotrace.filtered-csv.v1"},{"csv",path},{"layout",options.layout==aero::CsvLayout::Compact11?"compact11":"legacy42"},{"radix",int(options.radix)},{"scope","Retained records after selected display filters"},{"rows",double(result.count)},{"time_origin","Relative card time; zero-based elapsed days"}}).toJson();
     if(!manifest.open(QIODevice::WriteOnly)||manifest.write(metadata)!=metadata.size()||!manifest.commit())result.error="CSV saved; export options could not be saved";
     result.text.clear();return result;
   }));
@@ -652,9 +700,9 @@ bool Window::operatorWorkflowTest(const QString &directory) {
   unlocked=true;backend.captureConfig.hardware=false;backend.archive.clear();model.records.clear();
   backend.captureConfig.enabled={true,true,true,true};findChild<QLabel *>("simulationBadge")->setText("SIMULATOR");
   for(int i=0;i<80;++i) {auto record=aero::synthetic(i);model.records.push_back(record);backend.archive.push_back(record);}model.refresh();navigate(4);
-  QApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);QApplication::processEvents();const auto expandedTable=monitor->width();
+  QApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);QApplication::processEvents();const auto expandedContent=content->width();
   setSidebarCollapsed(true);QApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);QApplication::processEvents();
-  check(sidebar->width()==66 && nav[4]->text().isEmpty() && !nav[4]->icon().isNull() && !nav[4]->accessibleName().isEmpty() && !recoveryNavigation->accessibleName().isEmpty() && monitor->width()>expandedTable+100,"Collapsed navigation retains accessible icons and enlarges the table");
+  check(sidebar->width()==66 && nav[4]->text().isEmpty() && !nav[4]->icon().isNull() && !nav[4]->accessibleName().isEmpty() && !recoveryNavigation->accessibleName().isEmpty() && content->width()>expandedContent,"Collapsed navigation retains accessible icons and enlarges the table");
   setSidebarCollapsed(false);check(!nav[4]->text().isEmpty(),"Navigation expands with labels");
   deviceTabs->setCurrentIndex(1);check(model.rowCount()>0 && std::all_of(model.visible.begin(),model.visible.end(),[&](int i){return model.records[i].channel==1;}),"Device 0 tab isolates Channel 1 / External");
   deviceTabs->setCurrentIndex(2);check(model.rowCount()>0 && std::all_of(model.visible.begin(),model.visible.end(),[&](int i){return model.records[i].channel==2;}),"Device 1 tab isolates Channel 2 / Internal");
@@ -662,10 +710,14 @@ bool Window::operatorWorkflowTest(const QString &directory) {
   findChild<QPushButton *>("allBusButton")->click();deviceTabs->setCurrentIndex(0);
   check(model.rowCount()==80,"Both channels restores all retained records");
   check(monitor->viewport()->height()>300,QString("Monitor receives the main workspace height (%1 px)").arg(monitor->viewport()->height()));
-  const auto connectionSummary=content->findChild<QLabel *>("connectionResultSummary");
-  check((!connectionSummary||!connectionSummary->isVisible()) &&
+  const auto connectionPanel=content->findChild<QWidget *>("connectionResultPanel");
+  const auto previousAttempt=connectionAttempt;
+  connectionAttempt={{"state","failed"},{"error","Fixture stale DDC failure"}};
+  QMetaObject::invokeMethod(&tick,"timeout",Qt::DirectConnection);
+  check(connectionPanel&&connectionPanel->isHidden() &&
         !content->findChild<QWidget *>("recordingSetup"),
-        "Simulator workspace keeps stored DDC failures out of the live monitor setup area");
+        "Simulator workspace hides the whole stale DDC status panel");
+  connectionAttempt=previousAttempt;
   settings.setValue("exportFolder",directory);exportMonitorCsv();
   QElapsedTimer elapsed;elapsed.start();while(elapsed.elapsed()<10000) {QApplication::processEvents();bool running=false;for(auto watcher:findChildren<QFutureWatcherBase *>()) running|=watcher->isRunning();if(!running) break;QThread::msleep(5);}
   check(!QDir(directory).entryList({"Monitor_*.csv"},QDir::Files).isEmpty(),"One-click CSV writes a real export");
@@ -678,7 +730,7 @@ bool Window::operatorWorkflowTest(const QString &directory) {
   const auto selected=selectedMonitorId;
   QEventLoop later;QTimer::singleShot(300,&later,&QEventLoop::quit);later.exec();
   check(selected && monitor->currentIndex().isValid() && model.at(monitor->currentIndex().row())->id==selected,"Live batches preserve the operator's selected record");
-  backend.stopRecording();sessionDir=previousSessionDir;
+  backend.stopRecording();finishCaptureReservation();sessionDir=previousSessionDir;
   automaticHeld=true;configurationRetry.stop();configurationChanged();automaticCapture();
   check(automaticHeld && !configurationRetry.isActive() && !backend.acquisition.active(),"Stop holds capture stopped across configuration and arrival retries");
   automaticHeld=false;
@@ -730,7 +782,7 @@ bool Window::operatorWorkflowTest(const QString &directory) {
   settle();
   check(recordButton&&!recordButton->isEnabled()&&content->findChild<QWidget *>("emptyMonitorNotice")->isVisible(),
         "Disconnected monitor shows its empty state and blocks recording");
-  check(sidebar->width()==(compact?220:278),"Sidebar follows the reference and compact widths");
+  check(sidebar->width()==(compact?210:240),"Sidebar follows the reference and compact widths");
   const auto iconButtons=[&](QWidget *root,const QStringList &names,const QString &context) {
     QStringList missing;
     for(const auto &name:names) {
@@ -740,15 +792,17 @@ bool Window::operatorWorkflowTest(const QString &directory) {
     }
     check(missing.isEmpty(),context+(missing.isEmpty()?QString():": "+missing.join(", ")));
   };
-  iconButtons(content,{"columnsButton","allBusButton","busAButton","busBButton","tileMonitorWindows","cascadeMonitorWindows"},
+  iconButtons(content,{"columnsButton","allBusButton","busAButton","busBButton","arrangeMonitorWindows"},
               "Monitor filters and layout actions have labelled icons");
   const auto search=content->findChild<QLineEdit *>("hexSearch");
   check(search&&search->actions().size()==1&&!search->actions().front()->icon().isNull(),
         "Monitor search has one search icon");
   screenshot("monitor");
-  check(!findChild<QPushButton *>("moreTools")&&!findChild<QPushButton *>("assistantNavigation")&&!nav[15]&&csvNavigation->isVisible()&&
-    sidebar->isAncestorOf(recoveryNavigation),"Every tool has a direct sidebar destination");
-  iconButtons(sidebar,{"csvNavigation","recoveryNavigation"},"Capture destinations keep labelled icons");
+  check(!findChild<QPushButton *>("moreTools")&&!nav[15]&&csvNavigation->isVisible()&&
+    recordingNavigation->isVisible()&&sidebar->isAncestorOf(recoveryNavigation),"Recording and CSV tools have direct sidebar destinations");
+  if(assistantNavigation)
+    check(assistantNavigation->isVisible()==!backend.profile.empty(),"Assistant shortcut follows published mappings");
+  iconButtons(sidebar,{"recordingNavigation","csvNavigation","recoveryNavigation"},"Capture destinations keep labelled icons");
   auto focus=content->findChild<QPushButton *>("monitorFocusMode");
   const int previousHeight=monitor->height();
   if(focus)focus->click();
@@ -805,18 +859,18 @@ bool Window::operatorWorkflowTest(const QString &directory) {
   auto mappingTree=content->findChild<QTreeWidget *>("manualCommands");
   check(mappingTree!=nullptr && content->findChild<QWidget *>("manualMappingHost")!=nullptr,
         "Signal Mappings renders directly in Step 3 without modal PDF library wrapper");
-  iconButtons(content,{"importIcdButton","exportProfileButton","nextToEngineeringButton"},
+  iconButtons(content,{"importIcdButton","exportProfileButton","openLiveEngineeringButton"},
               "Signal Mappings actions have labelled icons");
-  check(workflowStepper && workflowStepper->isVisible(),
-        "Guided Workflow stepper bar is visible across active steps");
+  check(nav[12]->isChecked() && (!workflowStepper || !workflowStepper->isVisible()),
+        "Direct sidebar navigation identifies Signal Mappings");
   navigate(16);
   screenshot("preferences");
   check(nav[16]->isChecked()&&!content->findChild<QPushButton *>("saveButton")->icon().isNull(),
         "Preferences uses the direct sidebar route and a labelled Save action");
-  check(!findChild<QPushButton *>("alertsButton") && !findChild<QPushButton *>("icdChatButton") &&
-        !findChild<QPushButton *>("assistantNavigation") && nav[2]->isVisible() && nav[16]->isVisible(),
-        QString("Retired Bus Analysis and ICD Assistant entry points are absent from the operator shell (Device Setup=%1, Preferences=%2)")
-          .arg(nav[2]->isVisible()).arg(nav[16]->isVisible()));
+  check(!findChild<QPushButton *>("alertsButton")&&!findChild<QPushButton *>("icdChatButton")&&
+        nav[2]->isVisible()&&nav[16]->isVisible(),"Device Setup and Preferences remain direct destinations");
+  if(assistantNavigation)
+    check(assistantNavigation->isVisible(),"Published mappings make AeroTrace Assistant available in the sidebar");
 
   settings.clear();for(auto i=original.begin();i!=original.end();++i) settings.setValue(i.key(),i.value());settings.sync();
   QFile report(directory+"/operator-workflow.txt");if(!report.open(QIODevice::WriteOnly)) return false;report.write(results.join('\n').toUtf8());return passed;

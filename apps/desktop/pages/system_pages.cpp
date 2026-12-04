@@ -3,6 +3,13 @@
 #include "services/runtime_paths.hpp"
 #include "ui_diagnostics_page.h"
 #include "ui_preferences_page.h"
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+#include "Extension.hpp"
+
+void Window::openAeroTraceAssistant() {
+  docintel::aerotrace::show_extension(this, [this] { return backend.acquisition.active() || savingSession; });
+}
+#endif
 
 void Window::preferences() {
     auto form = showForm<Ui::PreferencesPage>();
@@ -42,26 +49,16 @@ void Window::preferences() {
     form.captureCardLayout->addStretch();
     fpsEdit = form.fpsEdit;
     fpsEdit->setValue(settings.value("fps", 20).toInt());
-    exportFolder = form.exportFolder;
-    exportFolder->setAccessibleName("Recording output folder");
-    exportFolder->setText(settings.value("exportFolder",desktop::defaultExportDirectory()).toString());
-    exportFolder->setToolTip(exportFolder->text());
-    connect(exportFolder,&QLineEdit::textChanged,exportFolder,&QLineEdit::setToolTip);
-    connect(form.browsePreferencesFolder,&QPushButton::clicked,exportFolder,[this] {
-      const auto path=QFileDialog::getExistingDirectory(this,"Recording output folder",exportFolder->text());
-      if(!path.isEmpty())exportFolder->setText(path);
-    });
+    form.exportFolder->setAccessibleName("Recording archive");
+    form.exportFolder->setText(QDir::toNativeSeparators(sessionDir));
+    form.exportFolder->setToolTip(form.exportFolder->text());
+    form.exportFolder->setReadOnly(true);
+    form.browsePreferencesFolder->setText("Recording Setup →");
+    connect(form.browsePreferencesFolder,&QPushButton::clicked,this,[this]{navigate(desktop::recordingSetupPage);});
+
 }
 
 void Window::savePreferences(){
-    if(backend.acquisition.active() || connecting || savingSession){
-      toast("Finish recording and saving before changing the output folder.");return;
-    }
-    auto csvDir=exportFolder->text().trimmed();
-    if(csvDir.isEmpty()||!QDir().mkpath(csvDir)){toast("Choose a writable recording output folder.");return;}
-    sessionDir = QDir(csvDir).absolutePath();
-    settings.setValue("recordFolder", sessionDir);
-    settings.setValue("exportFolder",sessionDir);
     settings.setValue("fps", fpsEdit->value());
     settings.setValue("monitorLayout",monitorLayoutEdit->currentData());
     for (auto c : preferenceChecks)
@@ -100,6 +97,12 @@ void Window::diagnostics() {
   setupTile(form.openLogsButton,"file","Open Logs",false);
   setupTile(form.exportDiagnosticsButton,"download","Export Diagnostics",false);
   setupTile(form.openGuideButton,"help","User Guide",false);
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  auto *pdfAssistant = new QPushButton("AeroTrace Assistant");
+  pdfAssistant->setObjectName("docintelExtensionButton");
+  form.bodyLayout->insertWidget(2, pdfAssistant, 0, Qt::AlignLeft);
+  connect(pdfAssistant, &QPushButton::clicked, this, &Window::openAeroTraceAssistant);
+#endif
   form.captureState->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
   form.captureState->setStyleSheet("background:#e2f3e8;color:#166534;border-radius:10px;padding:3px 12px;font-size:12px;font-weight:700;");
   for(const auto *item:{"Secure physical dongle","DDC device connectivity","Driver compatibility","Sufficient disk space","Record folder access"}) {
@@ -153,8 +156,10 @@ void Window::runSelfTest(){
   }
 
 void Window::exportDiagnostics(){
+    const auto diagnosticsFolder=desktop::dataDirectory()+"/Diagnostics";
+    QDir().mkpath(diagnosticsFolder);
     auto p = QFileDialog::getSaveFileName(this, "Export diagnostics",
-                                          sessionDir + "/diagnostics.json",
+                                          diagnosticsFolder + "/diagnostics.json",
                                           "JSON (*.json)");
     if (p.isEmpty())
       return;

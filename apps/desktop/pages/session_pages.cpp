@@ -8,9 +8,18 @@
 #include "services/operator_style.hpp"
 #include "sequence_analysis.hpp"
 
+QStringList Window::recordingRoots() const {
+  QStringList roots{sessionDir,desktop::recordingArchive(),desktop::defaultSessionDirectory(),
+    settings.value("recordFolder").toString(),settings.value("exportFolder",desktop::defaultExportDirectory()).toString()};
+  roots+=settings.value("legacySessionRoots").toStringList();
+  roots.removeAll(QString());
+  roots.removeDuplicates();
+  return roots;
+}
+
 QStringList Window::recordingFiles(){
-    QStringList roots{sessionDir};roots+=settings.value("legacySessionRoots").toStringList();roots<<desktop::dataDirectory()+"/Sessions";
-    QStringList result;for(const auto &root:roots){QDirIterator files(root,{"*.atd"},QDir::Files,QDirIterator::Subdirectories);while(files.hasNext()){auto path=files.next();if(!result.contains(path))result<<path;}}
+    const auto roots=recordingRoots();
+    QStringList result;for(const auto &root:roots){QDirIterator files(root,{"*.atd"},QDir::Files,QDirIterator::Subdirectories);while(files.hasNext()){const auto path=QFileInfo(files.next()).canonicalFilePath();if(!path.isEmpty()&&!result.contains(path,Qt::CaseInsensitive))result<<path;}}
     std::sort(result.begin(),result.end(),[](const auto &a,const auto &b){return QFileInfo(a).lastModified()>QFileInfo(b).lastModified();});
     return result;
   }
@@ -118,6 +127,30 @@ void Window::sessions() {
     const auto index=sessionTable->currentRow();
     if(index>=0 && index<sessionPaths.size()) loadSession(sessionPaths[index]);
   });
+  auto archiveActions=new QHBoxLayout;
+  auto openArchive=new QPushButton("Open recording folder");
+  auto integrity=new QPushButton("Open integrity report");
+  desktop::actionIcon(openArchive,"folder");desktop::actionIcon(integrity,"file");
+  archiveActions->addWidget(openArchive);archiveActions->addWidget(integrity);archiveActions->addStretch();
+  pageLayout->addLayout(archiveActions);
+  const auto selectedFile=[this] {return sessionPaths.value(sessionTable?sessionTable->currentRow():-1);};
+  const auto updateActions=[selectedFile,openArchive,integrity] {
+    const auto file=selectedFile();
+    openArchive->setEnabled(!file.isEmpty());
+    integrity->setEnabled(!file.isEmpty()&&QFileInfo(file+".status.txt").isFile());
+  };
+  connect(sessionTable,&QTableWidget::currentCellChanged,content,updateActions);
+  connect(openArchive,&QPushButton::clicked,content,[this,selectedFile]{
+    const auto file=selectedFile();
+    if(!file.isEmpty()&&!QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath())))
+      toast("Cannot open the recording folder.");
+  });
+  connect(integrity,&QPushButton::clicked,content,[this,selectedFile]{
+    const auto file=selectedFile();
+    if(!file.isEmpty()&&!QDesktopServices::openUrl(QUrl::fromLocalFile(file+".status.txt")))
+      toast("Cannot open the integrity report.");
+  });
+  updateActions();
   form.sessionRoot->setText(sessionDir);
   form.availableCapacity->setText(QString::number(QStorageInfo(sessionDir).bytesAvailable()/1073741824.,'f',1)+" GB");
 }
@@ -320,16 +353,19 @@ void Window::refreshDataViews() {
     for(int i=0;i<engineeringLabels.size();++i) {
       engineeringLabels[i]->setText(values[i]);
     }
-    refreshEngineeringTable();
   }
+  if(page==6 && qualityTable)refreshEngineeringTable();
   if(plotPaused || (page==7&&recordedCsv)) return;
   const auto mappings=backend.mappings();
   const auto frame=backend.replaySource?std::shared_ptr<const aero::LiveFrame>():backend.acquisition.liveFrame();
   for(auto plot:plots) {
+    const auto panel=plot->property("plotPanel");
+    if(panel.isValid() && panel.toInt()>=visiblePlotCount)continue;
     const auto index=plot->property("signalIndex").toInt();
     const auto channel=plot->property("sourceChannel").toUInt();
     const auto bus=plot->property("sourceBus").toInt();
     std::optional<double> minimum,maximum;
+    bool bitFlag=false;
     if(plot->property("role").toString().isEmpty() && index>=0 && index<int(mappings.size())) {
       const auto value=backend.liveValue(index,model.records,channel,bus);
       const auto quality=!value.matched?trafficMismatch(mappings[index],channel,bus):value.value?QString("Decoded sample"):QString("Invalid sample · ")+QString::fromUtf8(value.reason.data(),qsizetype(value.reason.size()));
@@ -337,6 +373,8 @@ void Window::refreshDataViews() {
         backend.replaySource?"Recorded stream time":backend.captureConfig.hardware?"Card time · per stream":"Synthetic relative time";
       const auto revision=backend.replaySource?replayProfileDescription:frame?QString("Profile revision %1").arg(frame->revision):QString("Active profile");
       const auto &signal=mappings[index];
+      bitFlag=signal.width==1 && !signal.signedValue && signal.scale==1 && signal.offset==0 &&
+        signal.conversionFormula.empty();
       const auto &rules=backend.captureConfig.checkRules;
       const auto check=std::find_if(rules.begin(),rules.end(),[&](const auto &rule){return rule.signalId==signal.id;});
       const bool selectedStream=(!signal.channel || signal.channel==channel) && (signal.bus<0 || signal.bus==bus);
@@ -357,6 +395,7 @@ void Window::refreshDataViews() {
     primary.reserve(series.primary.size()); secondary.reserve(series.secondary.size());
     for(const auto &[x,y]:series.primary) primary << QPointF(x,y);
     for(const auto &[x,y]:series.secondary) secondary << QPointF(x,y);
+    plot->setBinarySteps(bitFlag);
     plot->setSeries(std::move(primary),std::move(secondary),minimum,maximum);
   }
 }

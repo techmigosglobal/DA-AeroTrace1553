@@ -6,6 +6,8 @@ if($PackageName -notmatch '^[A-Za-z0-9._-]+$' -or $PackageName -in @('.','..')){
 $versionMatch=[regex]::Match((Get-Content -LiteralPath (Join-Path $projectRoot 'CMakeLists.txt') -Raw),'project\(AeroTrace1553\s+VERSION\s+([0-9.]+)')
 if(!$versionMatch.Success){throw 'Project version is unavailable'}
 $projectVersion=$versionMatch.Groups[1].Value
+$includeDocuments=[version]$projectVersion -lt [version]'0.7.6'
+$buildPython=(Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 if(!$QtRoot){
   $kit=Get-ChildItem 'C:\Qt' -Directory | Where-Object {$_.Name -match '^6\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName 'mingw_64\bin\windeployqt.exe'))} | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1
   if(!$kit){throw 'No Qt 6 MinGW x64 kit found under C:\Qt'}
@@ -16,6 +18,9 @@ if((Test-Path $packageRoot) -and @(Get-ChildItem -LiteralPath $packageRoot -Forc
 New-Item -ItemType Directory -Force $packageRoot | Out-Null
 $cache=Join-Path $BuildDirectory 'CMakeCache.txt'
 if(!(Test-Path $cache)){throw "Build cache missing: $cache"}
+$cacheLines=Get-Content -LiteralPath $cache
+$docIntelSetting=$cacheLines | Where-Object {$_ -match '^AEROTRACE_DOCINTEL_SOURCE:PATH=.+$'} | Select-Object -First 1
+$docIntelSource=if($docIntelSetting){$docIntelSetting.Substring('AEROTRACE_DOCINTEL_SOURCE:PATH='.Length)}else{''}
 $sdkLine=Get-Content $cache | Where-Object {$_ -match '^DDC_SDK_ROOT:PATH='} | Select-Object -First 1
 $sdkRoot=if($sdkLine){$sdkLine.Substring('DDC_SDK_ROOT:PATH='.Length)}else{''}
 if(![IO.Path]::IsPathRooted($ProviderPacksRoot)){$ProviderPacksRoot=Join-Path $projectRoot $ProviderPacksRoot}
@@ -24,7 +29,7 @@ if(!$packs.Count){throw 'Build verified private SDK/provider packs before packag
 $sourceExe=Join-Path $BuildDirectory 'apps/desktop/aerotrace_desktop.exe'
 if((Get-Item -LiteralPath $sourceExe).VersionInfo.ProductVersion -ne $projectVersion){throw 'Executable version does not match the project; rebuild before packaging'}
 $sourceStatus=@(& git -C $projectRoot status --porcelain --untracked-files=normal)
-@{schema='aerotrace.deployment.v1';version=$projectVersion;sourceCommit=(& git -C $projectRoot rev-parse HEAD).Trim();sourceTreeDirty=($sourceStatus.Count -gt 0);architecture='x64';minimumWindows='Windows 10 1809';builtUtc=(Get-Date).ToUniversalTime().ToString('o');developmentFallbacks=$false;hardwareQualified=$false;bundleMode=$BundleMode;providerPacks=@($packs.Name);qtVersion=(& "$QtRoot\bin\qmake.exe" -query QT_VERSION).Trim()} | ConvertTo-Json | Set-Content -LiteralPath "$packageRoot\deployment.json" -Encoding UTF8
+@{schema='aerotrace.deployment.v1';version=$projectVersion;sourceCommit=(& git -C $projectRoot rev-parse HEAD).Trim();sourceTreeDirty=($sourceStatus.Count -gt 0);architecture='x64';documentRuntime=$includeDocuments;docIntelExtension=[bool]$docIntelSource;minimumWindows='Windows 10 1809';builtUtc=(Get-Date).ToUniversalTime().ToString('o');developmentFallbacks=$false;hardwareQualified=$false;bundleMode=$BundleMode;providerPacks=@($packs.Name);qtVersion=(& "$QtRoot\bin\qmake.exe" -query QT_VERSION).Trim()} | ConvertTo-Json | Set-Content -LiteralPath "$packageRoot\deployment.json" -Encoding UTF8
 '[Paths]','Prefix=.' | Set-Content -LiteralPath "$packageRoot\qt.conf" -Encoding ASCII
 Copy-Item -LiteralPath $sourceExe -Destination "$packageRoot\AeroTrace1553.exe" -Force
 $inspector=Join-Path $BuildDirectory 'aerotrace_provider_info.exe'
@@ -41,22 +46,36 @@ if(Test-Path -LiteralPath "$packageRoot\qwt.dll"){
   & "$QtRoot\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler "$packageRoot\qwt.dll"
   if($LASTEXITCODE -ne 0){throw 'Qwt runtime deployment failed'}
 }
-Copy-Item -LiteralPath "$projectRoot\README.md" -Destination $packageRoot
+if($includeDocuments){Copy-Item -LiteralPath "$projectRoot\README.md" -Destination $packageRoot}
+else{Copy-Item -LiteralPath "$projectRoot/docs/Release-$projectVersion.md" -Destination "$packageRoot/README.md"}
 Copy-Item -LiteralPath "$projectRoot\apps\desktop\icons\aerotrace.ico" -Destination "$packageRoot\aerotrace.ico" -Force
 Copy-Item -LiteralPath "$projectRoot\installer\Install-Notes.txt" -Destination "$packageRoot\Install-Notes.txt" -Force
+New-Item -ItemType Directory -Path "$packageRoot/scripts" -Force | Out-Null
+Copy-Item -LiteralPath "$projectRoot/installer/cleanup-local-data.ps1" -Destination "$packageRoot/scripts/cleanup-local-data.ps1"
 New-Item -ItemType Directory -Force "$packageRoot/docs","$packageRoot/examples" | Out-Null
-foreach($name in 'Operator-Guide.html','Operator-Guide.pdf','Phase-Two.md','assets',"Release-$projectVersion.md",'icd-documents.md','sdk-compatibility.md','provider-contract.md','card-time-and-diagnostics.md','SES-Bench-Checklist.md'){
+$guideFiles=@('Operator-Guide.html','assets',"Release-$projectVersion.md",'sdk-compatibility.md','provider-contract.md','card-time-and-diagnostics.md','SES-Bench-Checklist.md')
+if($includeDocuments){$guideFiles+=@('Operator-Guide.pdf','Phase-Two.md','icd-documents.md')}
+foreach($name in $guideFiles){
   Copy-Item -LiteralPath (Join-Path "$projectRoot/docs" $name) -Destination "$packageRoot/docs" -Recurse
 }
-Copy-Item -LiteralPath "$projectRoot/examples/offline-icd/Offline-Simulation-ICD.pdf" -Destination "$packageRoot/examples"
-Copy-Item -LiteralPath "$projectRoot/examples/thermal-bench" -Destination "$packageRoot/examples" -Recurse
+if($docIntelSource){
+  Copy-Item -LiteralPath (Join-Path $docIntelSource 'docs/AEROTRACE_EXTENSION.md') -Destination "$packageRoot/docs/AeroTrace-Assistant.md"
+  Add-Content -LiteralPath "$packageRoot/Install-Notes.txt" -Encoding UTF8 -Value @(
+    '',
+    'AeroTrace Assistant is available as a separate extension. In AeroTrace, open Help & Diagnostics, select AeroTrace Assistant, and choose Install extension. Select the .ragpack file.'
+  )
+}
+if($includeDocuments){
+  Copy-Item -LiteralPath "$projectRoot/examples/offline-icd/Offline-Simulation-ICD.pdf" -Destination "$packageRoot/examples"
+  Copy-Item -LiteralPath "$projectRoot/examples/thermal-bench" -Destination "$packageRoot/examples" -Recurse
+}
 '<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=docs/Operator-Guide.html"><title>AeroTrace guide</title><a href="docs/Operator-Guide.html">Open the AeroTrace operator guide</a></html>' | Set-Content -LiteralPath "$packageRoot/START-HERE.html" -Encoding UTF8
 New-Item -ItemType Directory -Force "$packageRoot\scripts" | Out-Null
 Copy-Item -LiteralPath "$projectRoot\scripts\collect-diagnostics.ps1" -Destination "$packageRoot\scripts" -Force
 '@echo off', 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\collect-diagnostics.ps1"' | Set-Content -LiteralPath "$packageRoot\Collect Diagnostics.cmd" -Encoding ASCII
 Copy-Item -LiteralPath "$projectRoot\scripts\check-ddc.ps1" -Destination "$packageRoot\scripts" -Force
 New-Item -ItemType Directory -Force "$packageRoot\licenses" | Out-Null
-& "$PSScriptRoot/package-documents.ps1" -PackageRoot $packageRoot
+if($includeDocuments){& "$PSScriptRoot/package-documents.ps1" -PackageRoot $packageRoot}
 if([version]$projectVersion -lt [version]'0.7.1'){
   & "$PSScriptRoot/package-assistant.ps1" -PackageRoot $packageRoot
 }
@@ -64,14 +83,14 @@ $privatePacks=Join-Path $packageRoot 'providers/packs'
 if(![IO.Path]::IsPathRooted($HelperPacksRoot)){$HelperPacksRoot=Join-Path $projectRoot $HelperPacksRoot}
 if(!(Test-Path -LiteralPath $HelperPacksRoot)){throw 'Build the x86 helper with scripts/build-ddc-helper.ps1 -Test before packaging'}
 foreach($helperPack in (Get-ChildItem -LiteralPath $HelperPacksRoot -Directory)){
-  & python (Join-Path $PSScriptRoot 'helper-packs.py') $helperPack.FullName (Join-Path $packageRoot 'helpers/packs')
+  & $buildPython (Join-Path $PSScriptRoot 'helper-packs.py') $helperPack.FullName (Join-Path $packageRoot 'helpers/packs')
   if($LASTEXITCODE -ne 0){throw 'Helper pack validation/staging failed'}
 }
 foreach($pack in $packs){
-  & python (Join-Path $PSScriptRoot 'provider-packs.py') stage --source $pack.FullName --destination $privatePacks
+  & $buildPython (Join-Path $PSScriptRoot 'provider-packs.py') stage --source $pack.FullName --destination $privatePacks
   if($LASTEXITCODE -ne 0){throw "Provider pack validation/staging failed: $($pack.Name)"}
 }
-foreach($script in @('ddc-prerequisites.ps1','ddc-prerequisites.psm1','provider-packs.py','install-provider-pack.ps1')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination "$packageRoot/scripts"}
+foreach($script in @('ddc-prerequisites.ps1','ddc-prerequisites.psm1','install-provider-pack.ps1')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination "$packageRoot/scripts"}
 if(!$PrerequisiteManifest){$PrerequisiteManifest=Join-Path $projectRoot 'installer/ddc-prerequisites.template.json'}
 # Approved external payload files must already be rooted in the supplied
 # manifest directory. The template contains no driver-install authorization.
@@ -106,10 +125,18 @@ if(Test-Path -LiteralPath "$QtRoot\..\..\Docs\Qt-6.12.0\qtdoc\lgpl.html"){
   Copy-Item -LiteralPath "$QtRoot\..\..\Docs\Qt-6.12.0\qtdoc\lgpl.html" -Destination "$packageRoot\licenses\Qt-LGPL.html"
 }
 $packagePrefix=[IO.Path]::GetFullPath($packageRoot).TrimEnd('\')+'\'
-& "$packageRoot\document-runtime\python.exe" "$projectRoot\scripts\audit-pe-dependencies.py" $packageRoot (Join-Path $packageRoot 'dependency-audit.json')
+& $buildPython "$projectRoot\scripts\audit-pe-dependencies.py" $packageRoot (Join-Path $packageRoot 'dependency-audit.json')
 if($LASTEXITCODE -ne 0){throw 'Package contains missing native imports; see dependency-audit.json'}
-& "$packageRoot\document-runtime\python.exe" (Join-Path $PSScriptRoot 'provider-packs.py') release-gate --package-root $packageRoot --mode $BundleMode
+& $buildPython (Join-Path $PSScriptRoot 'provider-packs.py') release-gate --package-root $packageRoot --mode $BundleMode
 if($LASTEXITCODE -ne 0){throw 'Complete offline bundle is BLOCKED; see release-gate.json. A review build can still be packaged explicitly.'}
+if(!$includeDocuments){
+  $documentPayload=Get-ChildItem -LiteralPath $packageRoot -Recurse -Force | Where-Object {
+    $_.Name -in @('document-runtime','document-worker','assistant-runtime','site-packages','cv2.pyd') -or
+    $_.Name -match '^(python|onnxruntime|opencv|rapidocr|llama-server)' -or
+    $_.Extension -in @('.pdf','.py','.pyc','.pyd','.onnx','.gguf','.ragpack')
+  } | Select-Object -First 1
+  if($documentPayload){throw "Unexpected document payload: $($documentPayload.FullName)"}
+}
 $hashLines=Get-ChildItem -LiteralPath $packageRoot -File -Recurse | Where-Object {$_.Name -notin @('SHA256SUMS.txt','preferences.ini') -and $_.FullName -notmatch '\\(Sessions|Diagnostics|Logs|test-results|__pycache__)\\' -and $_.Extension -ne '.atd'} | Get-FileHash -Algorithm SHA256 | ForEach-Object {"$($_.Hash)  $($_.Path.Substring($packagePrefix.Length))"}
 $hashLines | Set-Content "$packageRoot\SHA256SUMS.txt"
 $fileCount=@(Get-ChildItem -LiteralPath $packageRoot -File -Recurse).Count

@@ -1,4 +1,4 @@
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
 qt_standard_project_setup()
 add_library(aerotrace_diagnostics STATIC services/diagnostic_log.cpp services/diagnostic_log.hpp)
 target_link_libraries(aerotrace_diagnostics PUBLIC Qt6::Core)
@@ -17,7 +17,7 @@ qt_add_executable(aerotrace_desktop
   pages/workspace_pages.cpp pages/monitor_pages.cpp pages/session_pages.cpp pages/icd_pages.cpp pages/signal_reports.cpp
   pages/system_pages.cpp tests/gui_checks.cpp tests/stable_workspace.cpp tests/performance_qualification.cpp tests/session_gui.cpp
   pages/form_support.cpp pages/signal_review.cpp forms/signal_review.ui pages/operator_shell.cpp services/profile_io.cpp
-  pages/profile_runtime.cpp pages/engineering_setup.cpp pages/analysis_tools.cpp pages/csv_tools.cpp services/local_inference.cpp services/local_inference.hpp
+  pages/profile_runtime.cpp pages/engineering_setup.cpp pages/analysis_tools.cpp pages/csv_tools.cpp
   services/profile_io.hpp
   pages/manual_mappings.cpp pages/live_engineering.cpp services/manual_mapping.cpp forms/manual_mappings.ui tests/manual_mapping_gui.cpp
   pages/support_pages.cpp services/session_store.cpp services/session_store.hpp pages/hardware_pages.cpp services/ddc_discovery.cpp services/ddc_discovery.hpp services/card_manager.cpp services/card_manager.hpp services/runtime_paths.hpp services/ui_observer.hpp
@@ -33,15 +33,11 @@ qt_add_executable(aerotrace_desktop
   forms/main_window.ui forms/preferences_page.ui)
 target_include_directories(aerotrace_desktop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_precompile_headers(aerotrace_desktop PRIVATE <QtWidgets> <QtConcurrent>)
-string(REPLACE "\\" "/" document_python_path "${AEROTRACE_DOCUMENT_PYTHON}")
 file(SHA256 "${PROJECT_SOURCE_DIR}/examples/offline-icd/Offline-Simulation-ICD.pdf" offline_icd_sha256)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/examples/offline-icd/Offline-Simulation-ICD.pdf")
 target_compile_definitions(aerotrace_desktop PRIVATE
-  AEROTRACE_ASSISTANT_ASSETS="${PROJECT_SOURCE_DIR}/out/assistant-assets"
   AEROTRACE_APPLICATION_VERSION="${PROJECT_VERSION}"
-  AEROTRACE_OFFLINE_ICD_SHA256="${offline_icd_sha256}"
-  AEROTRACE_DOCUMENT_PYTHON="${document_python_path}"
-  AEROTRACE_DOCUMENT_WORKER="${PROJECT_SOURCE_DIR}/tools/document_worker/worker.py")
+  AEROTRACE_OFFLINE_ICD_SHA256="${offline_icd_sha256}")
 target_compile_definitions(aerotrace_desktop PRIVATE AEROTRACE_DIAGNOSTIC_COLLECTOR="${PROJECT_SOURCE_DIR}/scripts/collect-diagnostics.ps1" AEROTRACE_OPERATOR_GUIDE="${PROJECT_SOURCE_DIR}/docs/Operator-Guide.html")
 target_compile_definitions(aerotrace_desktop PRIVATE AEROTRACE_RUNTIME_INSPECTOR="$<TARGET_FILE:aerotrace_provider_info>")
 add_dependencies(aerotrace_desktop aerotrace_provider_info)
@@ -63,7 +59,13 @@ if(WIN32)
     target_sources(aerotrace_desktop PRIVATE app.rc)
   endif()
 endif()
-target_link_libraries(aerotrace_desktop PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Network aerotrace_application aerotrace_diagnostics)
+target_link_libraries(aerotrace_desktop PRIVATE Qt6::Widgets Qt6::Concurrent aerotrace_application aerotrace_diagnostics)
+set(AEROTRACE_DOCINTEL_SOURCE "" CACHE PATH "DocIntel checkout with the optional AeroTrace extension adapter")
+if(WIN32 AND AEROTRACE_DOCINTEL_SOURCE)
+  add_subdirectory("${AEROTRACE_DOCINTEL_SOURCE}/integration/aerotrace" "${CMAKE_CURRENT_BINARY_DIR}/docintel")
+  target_link_libraries(aerotrace_desktop PRIVATE docintel_aerotrace_extension)
+  target_compile_definitions(aerotrace_desktop PRIVATE AEROTRACE_DOCINTEL_EXTENSION)
+endif()
 set(AEROTRACE_KEY_CERT_SHA256 "" CACHE STRING "SHA-256 DER certificate fingerprint of the enrolled application PIV key; empty disables enforcement")
 if(NOT AEROTRACE_KEY_CERT_SHA256 STREQUAL "")
   string(LENGTH "${AEROTRACE_KEY_CERT_SHA256}" KEY_PIN_LENGTH)
@@ -151,16 +153,6 @@ target_include_directories(aerotrace_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_
 target_link_libraries(aerotrace_model_tests PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Test aerotrace_acquisition)
 add_test(NAME qt_model_consistency COMMAND aerotrace_model_tests)
 set_tests_properties(qt_model_consistency PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
-
-add_executable(aerotrace_inference_tests tests/inference_checks.cpp services/local_inference.cpp services/local_inference.hpp)
-target_include_directories(aerotrace_inference_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(aerotrace_inference_tests PRIVATE Qt6::Core Qt6::Network Qt6::Concurrent)
-target_compile_definitions(aerotrace_inference_tests PRIVATE AEROTRACE_ASSISTANT_ASSETS="${PROJECT_SOURCE_DIR}/out/assistant-assets")
-if(WIN32)
-  target_link_libraries(aerotrace_inference_tests PRIVATE psapi)
-endif()
-add_test(NAME offline_assistant_process_policy COMMAND aerotrace_inference_tests)
-set_tests_properties(offline_assistant_process_policy PROPERTIES TIMEOUT 120)
 
 add_executable(aerotrace_csv_conversion_tests tests/csv_conversion_tests.cpp)
 target_include_directories(aerotrace_csv_conversion_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

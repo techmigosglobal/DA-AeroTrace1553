@@ -31,72 +31,126 @@ public:
 QFrame *surface(QLayout *layout) {auto f=new QFrame;f->setProperty("card",true);layout->addWidget(f);return f;}
 QLabel *heading(const QString &text,QLayout *layout) {auto l=new QLabel(text);l->setProperty("tone","cardtitle");layout->addWidget(l);return l;}
 }
-QWidget *Window::saveControls(bool compact) {
-  auto frame=new QFrame;
-  frame->setObjectName("recordingSetup");
-  frame->setProperty("card",!compact);
-  auto layout=new QVBoxLayout(frame);
-  if(compact)layout->setContentsMargins(0,0,0,0);
-  else {
-    desktop::addCardShadow(frame);
-    layout->addWidget(connectionResultPanel(true));
-  }
-  auto row=new QHBoxLayout;layout->addLayout(row);
-  auto folder=new QLineEdit(settings.value("exportFolder",desktop::defaultExportDirectory()).toString());folder->setObjectName("csvFolderEdit");folder->setAccessibleName("Recording output folder");
-  auto name=new QLineEdit(settings.value("nextRunName",desktop::suggestedRunName(folder->text())).toString());name->setObjectName("runNameEdit");name->setAccessibleName("Run name");name->setMaximumWidth(240);
-  csvFolderEdit=folder;runNameEdit=name;
+void Window::recordingSetup() {
+  auto card=surface(pageLayout);
+  card->setObjectName("recordingSetup");
+  desktop::addCardShadow(card);
+  auto body=new QVBoxLayout(card);
+  body->setContentsMargins(16,14,16,16);
+  body->addWidget(desktop::sectionHeading("CSV export","file",false,
+    "Choose the name, location, and format for each recording’s CSV files."));
+  auto form=new QFormLayout;
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  body->addLayout(form);
+  auto name=new QLineEdit(settings.value("nextRunName","Run").toString());
+  name->setObjectName("runNameEdit");name->setAccessibleName("Run name");
+  name->setMaxLength(100);
+  form->addRow("Run name",name);
+  auto number=new QLineEdit;
+  number->setObjectName("runNumber");number->setAccessibleName("Run number");
+  number->setReadOnly(true);
+  form->addRow("Run number",number);
+  auto folderRow=new QHBoxLayout;
+  auto folder=new QLineEdit(settings.value("exportFolder",desktop::defaultExportDirectory()).toString());
+  folder->setObjectName("csvFolderEdit");folder->setAccessibleName("CSV output folder");
   auto browse=new QPushButton("Browse…");browse->setObjectName("browseCsvFolder");desktop::actionIcon(browse,"folder");
-  if(compact){name->setMaximumWidth(QWIDGETSIZE_MAX);row->addWidget(new QLabel("Run name"));row->addWidget(name,1);auto folderRow=new QHBoxLayout;layout->addLayout(folderRow);folderRow->addWidget(new QLabel("Output folder"));folderRow->addWidget(folder,1);folderRow->addWidget(browse);}
-  else {row->addWidget(new QLabel("Output folder"));row->addWidget(folder,2);row->addWidget(browse);row->addWidget(new QLabel("Run name"));row->addWidget(name,1);}
-  auto format=new QComboBox(frame);format->setObjectName("sessionCsvLayout");format->setAccessibleName("CSV column layout");format->addItem("11-column CSV","compact11");format->addItem("42-column CSV","legacy42");format->setCurrentIndex(settings.value("csvLayout","compact11")=="legacy42"?1:0);
-  auto base=new QComboBox(frame);base->setObjectName("sessionCsvBase");base->setAccessibleName("CSV raw word base");base->addItem("Hexadecimal",16);base->addItem("Decimal",10);base->addItem("Binary",2);base->addItem("Octal",8);base->setCurrentIndex(qMax(0,base->findData(settings.value("csvRadix",16))));
-  if(compact) {
-    auto formatRow=new QHBoxLayout;
-    formatRow->setSpacing(10);
-    formatRow->addWidget(new QLabel("Export format"));
-    formatRow->addWidget(format,1);
-    formatRow->addWidget(new QLabel("Number base"));
-    formatRow->addWidget(base,1);
-    layout->addLayout(formatRow);
-  }
-  connect(format,&QComboBox::currentIndexChanged,frame,[this,format](int){settings.setValue("csvLayout",format->currentData());});connect(base,&QComboBox::currentIndexChanged,frame,[this,base](int){settings.setValue("csvRadix",base->currentData());});
+  folderRow->addWidget(folder,1);folderRow->addWidget(browse);
+  form->addRow("CSV folder",folderRow);
+  auto format=new QComboBox;
+  format->setObjectName("sessionCsvLayout");format->setAccessibleName("CSV column layout");
+  format->addItem("11-column CSV","compact11");format->addItem("42-column CSV","legacy42");
+  format->setCurrentIndex(settings.value("csvLayout","compact11")=="legacy42"?1:0);
+  form->addRow("CSV format",format);
+  auto base=new QComboBox;
+  base->setObjectName("sessionCsvBase");base->setAccessibleName("CSV raw word base");
+  base->addItem("Hexadecimal",16);base->addItem("Decimal",10);base->addItem("Binary",2);base->addItem("Octal",8);
+  base->setCurrentIndex(qMax(0,base->findData(settings.value("csvRadix",16))));
+  form->addRow("Number base",base);
   auto preview=new QLabel;
-  preview->setObjectName("recordingOutputs");
-  preview->setWordWrap(true);
-  preview->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-  preview->setTextFormat(Qt::RichText);
-  outputPreview=preview;
-  layout->addWidget(preview);
-  const auto refresh=[this,folder,name,preview]{settings.setValue("exportFolder",folder->text().trimmed());folder->setToolTip(folder->text());settings.setValue("nextRunName",name->text().trimmed());const auto baseName=name->text().toHtmlEscaped();
-    const QString mark="<img src=':/icons/verified.svg' width='14' height='14'/> ";
-    const QString gap="&nbsp;&nbsp; ";
-    preview->setProperty("outputText","<b>Export Files</b>"+gap+mark+"Raw ATD"+gap+
-      mark+"Integrity Report"+gap+mark+baseName+"_EXT.csv"+gap+mark+baseName+"_INT.csv");
-    preview->setToolTip("Raw ATD, integrity report, "+name->text()+"_EXT.csv and "+name->text()+"_INT.csv");};
-  connect(folder,&QLineEdit::textChanged,frame,refresh);connect(name,&QLineEdit::textChanged,frame,refresh);
-  connect(browse,&QPushButton::clicked,frame,[this,folder]{const auto dir=QFileDialog::getExistingDirectory(this,"CSV output folder",folder->text());if(!dir.isEmpty())folder->setText(dir);});refresh();
-  const auto lockInputs=[this,frame,folder,name,browse,preview,format,base]{
-    const bool recording=backend.acquisition.active()||savingSession;
-    if(auto shadow=frame->graphicsEffect();shadow && shadow->isEnabled()==recording)
-      shadow->setEnabled(!recording);
-    const bool enabled=!recording&&!connecting;
-    for(auto widget:{static_cast<QWidget *>(folder),static_cast<QWidget *>(name),static_cast<QWidget *>(browse),static_cast<QWidget *>(format),static_cast<QWidget *>(base)})widget->setEnabled(enabled);const auto text=preview->property("outputText").toString()+
-    (currentFile.isEmpty()?QString():"<br/>Raw file "+QFileInfo(currentFile).fileName().toHtmlEscaped())+
-    (sessionSaveState.isEmpty()?QString():" · "+sessionSaveState.toHtmlEscaped());
-    if(preview->text()!=text)preview->setText(text);};lockInputs();connect(&tick,&QTimer::timeout,frame,lockInputs);
-  if(!compact) {
-    auto save=new QPushButton("Stop && save");save->setObjectName("stopSaveButton");save->setProperty("primary",true);row->addWidget(save);monitorCsv=save;connect(save,&QPushButton::clicked,this,[this]{stopAndSave();});
-    desktop::actionIcon(save,"save",true);
-    auto actions=new QHBoxLayout;
-    layout->removeWidget(preview);
-    actions->addWidget(preview,1);
-    actions->addWidget(new QLabel("Format"));
-    actions->addWidget(format);
-    actions->addWidget(base);
-    layout->addLayout(actions);
-  }
-  return frame;
+  preview->setObjectName("recordingOutputs");preview->setWordWrap(true);preview->setTextFormat(Qt::PlainText);
+  preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  form->addRow("CSV files",preview);
+  csvFolderEdit=folder;runNameEdit=name;outputPreview=preview;
+  auto actions=new QHBoxLayout;
+  auto openCsv=new QPushButton("Open CSV folder");desktop::actionIcon(openCsv,"folder");
+  actions->addWidget(openCsv);actions->addStretch(1);body->addLayout(actions);
+  auto archive=surface(pageLayout);
+  auto archiveLayout=new QVBoxLayout(archive);
+  archiveLayout->setContentsMargins(16,14,16,16);
+  archiveLayout->addWidget(desktop::sectionHeading("Recording archive","database",false,
+    "Raw captures, integrity reports, and session details are kept here."));
+  auto archivePath=new QLabel(QDir::toNativeSeparators(desktop::recordingArchive()));
+  archivePath->setWordWrap(true);archivePath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  archiveLayout->addWidget(archivePath);
+  auto state=new QLabel;
+  state->setObjectName("recordingExportState");state->setWordWrap(true);
+  archiveLayout->addWidget(state);
+  auto archiveActions=new QHBoxLayout;
+  auto openArchive=new QPushButton("Open recording archive");desktop::actionIcon(openArchive,"folder");
+  auto retry=new QPushButton("Retry CSV export");desktop::actionIcon(retry,"save");
+  archiveActions->addWidget(openArchive);archiveActions->addWidget(retry);archiveActions->addStretch(1);
+  archiveLayout->addLayout(archiveActions);
+  connect(openArchive,&QPushButton::clicked,archive,[this]{
+    if(!QDesktopServices::openUrl(QUrl::fromLocalFile(desktop::recordingArchive())))toast("Cannot open the recording archive.");
+  });
+  connect(openCsv,&QPushButton::clicked,card,[this,folder]{
+    if(!QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(folder->text().trimmed()).absolutePath())))toast("Cannot open the CSV folder.");
+  });
+  connect(retry,&QPushButton::clicked,archive,[this]{stopAndSave(pendingCsvRetry,true);});
+  const auto updatePreview=[this,folder,name,number,preview,openCsv]{
+    const auto path=folder->text().trimmed();
+    const auto next=activeRun.lock?activeRun.number:desktop::nextRunNumber(path);
+    const auto digits=next?QString::number(next).rightJustified(4,'0'):QString("—");
+    const auto error=desktop::validateRunName(name->text().trimmed());
+    const auto stem=desktop::numberedRunName(name->text().trimmed(),next);
+    number->setText(digits);
+    preview->setText(!error.isEmpty()?error:next?stem+"_EXT.csv\n"+stem+"_INT.csv":"Choose a CSV folder.");
+    folder->setToolTip(path);
+    openCsv->setEnabled(!path.isEmpty()&&QFileInfo(path).isDir());
+  };
+  auto delayedPreview=new QTimer(card);
+  delayedPreview->setSingleShot(true);delayedPreview->setInterval(180);
+  connect(delayedPreview,&QTimer::timeout,card,updatePreview);
+  connect(folder,&QLineEdit::textChanged,card,[delayedPreview]{delayedPreview->start();});
+  connect(name,&QLineEdit::textChanged,card,updatePreview);
+  const auto saveFolder=[this,folder]{
+    const auto path=folder->text().trimmed();
+    const auto previous=settings.value("exportFolder",desktop::defaultExportDirectory()).toString();
+    if(previous!=path) {
+      auto roots=settings.value("legacySessionRoots").toStringList();
+      if(!previous.isEmpty()&&!roots.contains(previous))roots<<previous;
+      settings.setValue("legacySessionRoots",roots);
+      settings.setValue("exportFolder",path);
+    }
+  };
+  connect(folder,&QLineEdit::editingFinished,card,saveFolder);
+  connect(name,&QLineEdit::editingFinished,card,[this,name]{settings.setValue("nextRunName",name->text().trimmed());});
+  connect(browse,&QPushButton::clicked,card,[this,folder,saveFolder]{
+    const auto selected=QFileDialog::getExistingDirectory(this,"CSV output folder",folder->text());
+    if(!selected.isEmpty()){folder->setText(selected);saveFolder();}
+  });
+  connect(format,&QComboBox::currentIndexChanged,card,[this,format]{settings.setValue("csvLayout",format->currentData());});
+  connect(base,&QComboBox::currentIndexChanged,card,[this,base]{settings.setValue("csvRadix",base->currentData());});
+  auto lastState=std::make_shared<QString>();
+  const auto refresh=[this,card,folder,name,browse,format,base,state,retry,updatePreview,lastState]{
+    const bool active=backend.acquisition.active();
+    const bool enabled=!active&&!savingSession&&!connecting&&!closingCapture;
+    for(auto widget:QList<QWidget *>{folder,name,browse,format,base})widget->setEnabled(enabled);
+    const auto status=active?QString("Recording to the archive…"):sessionSaveState;
+    const auto text=status.isEmpty()?QString("Ready to record"):status;
+    if(state->text()!=text)state->setText(text);
+    retry->setVisible(enabled&&!pendingCsvRetry.isEmpty()&&QFileInfo(pendingCsvRetry).isFile());
+    const auto key=QString::number(activeRun.number)+'|'+text;
+    if(*lastState!=key){*lastState=key;updatePreview();}
+  };
+  refresh();
+  connect(&tick,&QTimer::timeout,card,refresh);
+  auto monitorLink=new QPushButton("Open Live Monitor →");
+  monitorLink->setProperty("primary",true);
+  pageLayout->addWidget(monitorLink,0,Qt::AlignRight);
+  connect(monitorLink,&QPushButton::clicked,this,[this]{navigate(4);});
 }
+
 bool Window::chooseSaveDestination() {
   QDialog dialog(this);dialog.setWindowTitle("Save Internal and External CSVs");dialog.setMinimumWidth(620);auto layout=new QVBoxLayout(&dialog);
   auto note=new QLabel("The complete recording is retained for replay. Choose where to save both CSV files.");note->setWordWrap(true);layout->addWidget(note);
@@ -111,7 +165,7 @@ bool Window::chooseSaveDestination() {
 }
 void Window::welcome() {
   heading("Prepare a monitoring run",pageLayout);auto intro=new QLabel("Choose channels and an output folder before starting a recording.");intro->setWordWrap(true);pageLayout->addWidget(intro);
-  auto row=new QHBoxLayout;pageLayout->addLayout(row);auto prepare=surface(row);row->setStretch(0,3);auto body=new QVBoxLayout(prepare);heading("Next run",body);body->addWidget(saveControls(true));
+  auto row=new QHBoxLayout;pageLayout->addLayout(row);auto prepare=surface(row);row->setStretch(0,3);auto body=new QVBoxLayout(prepare);heading("Next run",body);auto recording=new QPushButton("Open Recording Setup");body->addWidget(recording);connect(recording,&QPushButton::clicked,this,[this]{navigate(desktop::recordingSetupPage);});
   auto buttons=new QHBoxLayout;body->addLayout(buttons);auto setup=new QPushButton("Review device setup");setup->setProperty("primary",true);auto open=new QPushButton("Open CSV viewer…");buttons->addWidget(setup);buttons->addWidget(open);connect(setup,&QPushButton::clicked,this,[this]{navigate(2);});connect(open,&QPushButton::clicked,this,[this]{csvTools();});
   auto readiness=surface(row);row->setStretch(1,2);auto ready=new QVBoxLayout(readiness);heading("Hardware readiness",ready);auto evidence=new QLabel; evidence->setWordWrap(true);ready->addWidget(evidence,1);auto details=new QPushButton("Device details");ready->addWidget(details);connect(details,&QPushButton::clicked,this,[this]{navigate(2);});
   const auto refresh=[this,evidence]{const auto metrics=backend.acquisition.metrics(false);evidence->setText(QString("Windows device: %1\n\nDriver / SDK: %2\n\nLogical channels: %3 / %4\n\nMonitor: %5").arg(hardwareDiscovery.isEmpty()?"Check in device setup":hardwareDiscovery.value("physical_presence").toString()=="unknown"?QString("Unknown — enumeration incomplete"):QString::number(hardwareDiscovery.value("detected_devices").toInt())+" detected").arg(hardwareDiscovery.isEmpty()?"Check in device setup":"See measured connection checks").arg(backend.captureConfig.logicalDevices[0]).arg(backend.captureConfig.logicalDevices[1]).arg(backend.acquisition.active()?"Recording":metrics.failed?"Connection failed":"Stopped"));};refresh();connect(&tick,&QTimer::timeout,evidence,refresh);
@@ -137,34 +191,7 @@ void Window::device() {
   wizard->setObjectName("deviceWizard");
   pageLayout->addWidget(wizard,1);
 
-  // Step 1: Recording Setup
-  auto step1=new QWidget(wizard);
-  auto step1Lay=new QVBoxLayout(step1);
-  step1Lay->setContentsMargins(0,0,0,0);step1Lay->setSpacing(8);
-  auto recordingCard=surface(step1Lay);
-  auto recordingLayout=new QVBoxLayout(recordingCard);
-  recordingLayout->setContentsMargins(14,10,14,12);recordingLayout->setSpacing(8);
-  recordingLayout->addWidget(desktop::sectionHeading("Recording Setup","device",false,
-    "Set run name, output location and export format."));
-  recordingLayout->addWidget(saveControls(true));
-  auto sourceRow=new QHBoxLayout;sourceRow->setSpacing(8);
-  sourceRow->addWidget(new QLabel("Source"));
-  auto source=new QComboBox;source->setObjectName("sourceMode");source->addItems({"DDC hardware · passive monitoring","Offline simulation · RT 03 and RT 08"});source->setCurrentIndex(backend.captureConfig.hardware?0:1);sourceRow->addWidget(source,1);
-  auto scan=new QPushButton("Rescan DDC");scan->setObjectName("scanButton");desktop::actionIcon(scan,"search");sourceRow->addWidget(scan);
-  recordingLayout->addLayout(sourceRow);
-  auto step1Nav=new QHBoxLayout;
-  auto backToAssign=new QPushButton("← Back: Device Assignment",step1);
-  step1Nav->addWidget(backToAssign);
-  step1Nav->addStretch(1);
-  auto arm=new QPushButton;
-  arm->setObjectName("armButton");
-  arm->setProperty("primary",true);
-  desktop::actionIcon(arm,"play",true);
-  step1Nav->addWidget(arm);
-  step1Lay->addLayout(step1Nav);
-  step1Lay->addStretch(1);
-
-  // Step 2: Device Assignment
+  // Device Assignment is the first screen.
   auto step2=new QWidget(wizard);
   auto step2Lay=new QVBoxLayout(step2);
   step2Lay->setContentsMargins(0,0,0,0);step2Lay->setSpacing(6);
@@ -176,9 +203,15 @@ void Window::device() {
   auto table=new QTableWidget;table->setObjectName("discoveredDdcDevices");table->setColumnCount(4);table->setHorizontalHeaderLabels({"Device","Hardware ID","Driver","PnP status"});table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);table->verticalHeader()->hide();table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setMinimumHeight(110);devices->addWidget(table,1);
   auto empty=new desktop::TableNotice(table,"device-empty",46);
   empty->setObjectName("emptyDeviceNotice");
+  auto scanRow=new QHBoxLayout;
+  devices->addLayout(scanRow);
   auto deviceCount=new QLabel;
   deviceCount->setStyleSheet("background:#e6f4ed;color:#145331;border-radius:7px;padding:4px 10px;font-weight:600;font-size:13px;");
-  devices->addWidget(deviceCount);
+  scanRow->addWidget(deviceCount,1);
+  auto scan=new QPushButton("Rescan DDC",deviceCard);
+  scan->setObjectName("scanButton");
+  desktop::actionIcon(scan,"search");
+  scanRow->addWidget(scan);
   const bool animate=desktop::startupMotionEnabled();
   auto scanProgress=new QProgressBar;
   scanProgress->setProperty("operatorBusy",true);
@@ -196,7 +229,7 @@ void Window::device() {
   mainRow->setStretch(1,7);
   auto assignmentMode=new QComboBox;assignmentMode->setObjectName("ddcAssignmentMode");assignmentMode->addItems({"Use Card Manager assignments","Advanced manual logical numbers"});assignmentMode->setCurrentIndex(settings.value("ddcAssignmentMode","card_manager").toString()=="manual"?1:0);channelBody->insertWidget(1,assignmentMode);
   connect(assignmentMode,&QComboBox::currentIndexChanged,this,[this](int index){settings.setValue("ddcAssignmentMode",index?"manual":"card_manager");configurationChanged();});
-  QList<QWidget *> controls{source,assignmentMode};
+  QList<QWidget *> controls{assignmentMode};
   for(int ch=0;ch<2;++ch){auto group=new QGroupBox(QString("Channel %1 / %2").arg(ch+1).arg(ch?"Internal":"External"));group->setProperty("channelRole",ch?"internal":"external");channelRow->addWidget(group);auto body=new QVBoxLayout(group);
     auto assigned=new QComboBox;assigned->setObjectName(QString("cardManagerChannel%1").arg(ch+1));assigned->setAccessibleName(QString("Card Manager assignment for channel %1").arg(ch+1));assigned->setMinimumContentsLength(20);assigned->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);body->addWidget(assigned);controls<<assigned;
     auto manualLabel=new QLabel("Advanced logical device number (SDK verifies access)");manualLabel->setWordWrap(true);body->addWidget(manualLabel);auto logical=new QSpinBox;logical->setObjectName(QString("logicalChannel%1").arg(ch+1));logical->setRange(0,31);logical->setValue(backend.captureConfig.logicalDevices[ch]);body->addWidget(logical);controls<<logical;
@@ -208,19 +241,26 @@ void Window::device() {
     };updateChoices();connect(&tick,&QTimer::timeout,group,updateChoices);connect(assignmentMode,&QComboBox::currentIndexChanged,group,[updateChoices](int){updateChoices();});
     connect(logical,&QSpinBox::valueChanged,group,[this,ch](int value){backend.captureConfig.logicalDevices[ch]=value;settings.setValue(QString("logicalChannel%1").arg(ch+1),value);configurationChanged();});
     for(int bus=0;bus<2;++bus){auto check=new QCheckBox(bus?"Bus B":"Bus A");const auto key=QString("channel%1Bus %2").arg(ch+1).arg(bus?"B":"A");check->setObjectName(QString("channel%1Bus%2").arg(ch+1).arg(bus?"B":"A"));check->setChecked(settings.value(key,true).toBool());body->addWidget(check);controls<<check;connect(check,&QCheckBox::toggled,group,[this,key](bool on){settings.setValue(key,on);configurationChanged();});}body->addStretch();}
+  auto sourceRow=new QHBoxLayout;
+  auto sourceLabel=new QLabel("Source");
+  auto source=new QComboBox;
+  source->setObjectName("sourceMode");source->setAccessibleName("Source");
+  source->addItems({"DDC hardware · passive monitoring","Offline simulation · RT 03 and RT 08"});
+  source->setCurrentIndex(backend.captureConfig.hardware?0:1);
+  sourceLabel->setBuddy(source);
+  sourceRow->addWidget(sourceLabel);sourceRow->addWidget(source,1);
+  step2Lay->addLayout(sourceRow);
+  controls<<source;
   auto step2Bottom=new QHBoxLayout;step2Bottom->setSpacing(10);step2Lay->addLayout(step2Bottom);
   auto simulationOptions=new QWidget;step2Bottom->addWidget(simulationOptions);auto simulationRow=new QHBoxLayout(simulationOptions);simulationRow->setContentsMargins(0,0,0,0);auto rateLabel=new QLabel("Simulated msgs/s");simulationRow->addWidget(rateLabel);auto rate=new QSpinBox;rate->setObjectName("simulatorRate");rate->setRange(1,100000);rate->setValue(backend.captureConfig.simulatorRate);simulationRow->addWidget(rate);rateLabel->setBuddy(rate);rate->setAccessibleName(rateLabel->text());rate->setToolTip("Total simulated messages across all enabled channels and buses.");controls<<rate;connect(rate,&QSpinBox::valueChanged,this,[this](int value){backend.captureConfig.simulatorRate=value;settings.setValue("simulatorRate",value);});
   auto methodWidget=new QWidget; Ui::DdcMethod methodForm; methodForm.setupUi(methodWidget); step2Bottom->addWidget(methodWidget,1);
   if(auto note=methodWidget->findChild<QLabel *>("methodNote"))note->hide();
   auto step2Nav=new QHBoxLayout;
-  auto backToStep1=new QPushButton("← Back: Recording Setup",step2);
-  backToStep1->hide();
   auto nextToChecks=new QPushButton("Next: Recording Setup →",step2);
   nextToChecks->setProperty("primary",true);
-  step2Nav->addWidget(backToStep1);step2Nav->addStretch(1);step2Nav->addWidget(nextToChecks);
+  step2Nav->addStretch(1);step2Nav->addWidget(nextToChecks);
   step2Lay->addLayout(step2Nav);
   wizard->addWidget(step2);
-  wizard->addWidget(step1);
   auto backendEdit=methodForm.ddcBackend; auto mode=methodForm.ddcReceiveMode; auto helper=methodForm.ddcHelperPack; auto chooseHelper=methodForm.chooseHelper; auto helperLabel=methodForm.helperLabel; desktop::actionIcon(chooseHelper,"file");
   backendEdit->setCurrentIndex(backend.captureConfig.backend==aero::DdcBackend::HelperX86?1:0); mode->setCurrentIndex(int(backend.captureConfig.receiveMode)); controls<<backendEdit<<mode<<helper<<chooseHelper;
   helper->addItem("Select a verified x86 helper pack…",QString());
@@ -293,10 +333,8 @@ void Window::device() {
   desktop::actionIcon(nextStep,"activity");
   nextStep->hide();
   action->addWidget(nextStep);
-  connect(nextToChecks,&QPushButton::clicked,wizard,[wizard]{wizard->setCurrentIndex(1);});
-  connect(backToAssign,&QPushButton::clicked,wizard,[wizard]{wizard->setCurrentIndex(0);});
+  connect(nextToChecks,&QPushButton::clicked,this,[this]{navigate(desktop::recordingSetupPage);});
   connect(nextStep,&QPushButton::clicked,this,[this]{navigate(4);});
-  connect(arm,&QPushButton::clicked,this,[this]{if(backend.captureConfig.hardware)connectDevices();else startCapture();});
   auto details=new QWidget;auto detailLayout=new QVBoxLayout(details);auto runtime=new QLineEdit(QString::fromStdWString(backend.captureConfig.runtime.wstring()));runtime->setObjectName("runtimePath");runtime->setPlaceholderText("DDC SDK folder or emacepl.dll — blank uses this PC's configured / detected SDK");runtime->setAccessibleName("DDC SDK folder or runtime DLL");runtime->setToolTip("An explicit path takes priority. Otherwise DDC_SDK_ROOT is used before installed SDK discovery. No SDK version number is fixed.");detailLayout->addWidget(runtime);controls<<runtime;auto evidence=new QLabel;evidence->setWordWrap(true);evidence->setTextInteractionFlags(Qt::TextSelectableByMouse);detailLayout->addWidget(evidence);detailLayout->addWidget(new QLabel("AeroTrace "+QCoreApplication::applicationVersion()+" · "+QCoreApplication::applicationFilePath()));checks->addWidget(details);details->hide();connect(detailsButton,&QPushButton::toggled,details,&QWidget::setVisible);
   auto runtimeActions=new QHBoxLayout;detailLayout->addLayout(runtimeActions);
   auto automatic=new QPushButton("Use automatic selection");automatic->setObjectName("automaticDdcRuntime");desktop::actionIcon(automatic,"restore");runtimeActions->addWidget(automatic);controls<<automatic;
@@ -316,8 +354,8 @@ void Window::device() {
     simulationOptions->setVisible(!backend.captureConfig.hardware);
   });
   connect(scan,&QPushButton::clicked,this,[this,evidence]{rescanDdc(evidence);});
-  auto previous=std::make_shared<QJsonObject>();const auto refresh=[this,table,empty,deviceCount,scanProgress,animate,summary,evidence,arm,scan,manager,controls,previous,mode,helper,checkTexts,checkStatuses,detailsButton]{
-    const auto metrics=backend.acquisition.metrics(false);const bool owned=backend.acquisition.connected()||backend.acquisition.active()||connecting||connectAfterDiscovery||savingSession||closingCapture||metrics.cleanupBlocked;for(auto control:controls)control->setEnabled(!owned);manager->setEnabled(!owned);scan->setEnabled(!discoveryRunning);arm->setEnabled(!owned);arm->setText(connecting?"Checking devices…":backend.acquisition.connected()?"Devices connected":backend.captureConfig.hardware?"Connect devices":"Start offline simulation");
+  auto previous=std::make_shared<QJsonObject>();const auto refresh=[this,table,empty,deviceCount,scanProgress,animate,summary,evidence,scan,manager,controls,previous,mode,helper,checkTexts,checkStatuses,detailsButton]{
+    const auto metrics=backend.acquisition.metrics(false);const bool owned=backend.acquisition.connected()||backend.acquisition.active()||connecting||connectAfterDiscovery||savingSession||closingCapture||metrics.cleanupBlocked;for(auto control:controls)control->setEnabled(!owned);manager->setEnabled(!owned);scan->setEnabled(!discoveryRunning&&!connecting&&!connectAfterDiscovery&&!savingSession&&!closingCapture);
     if(*previous!=hardwareDiscovery){*previous=hardwareDiscovery;const auto rows=hardwareDiscovery.value("devices").toArray();table->setRowCount(rows.size());for(int i=0;i<rows.size();++i){const auto o=rows[i].toObject();const QStringList values{o.value("name").toString(),o.value("hardware_ids").toString(),o.value("driver_service").toString()+" / "+o.value("driver_version").toString(),o.value("pnp_status").toString()+" / problem "+QString::number(o.value("pnp_problem").toInt())};for(int col=0;col<4;++col){auto cell=new QTableWidgetItem(values[col]);cell->setToolTip(values[col]);table->setItem(i,col,cell);}}evidence->setText(desktop::discoverySummary(hardwareDiscovery));}
     const auto states=[&](int c){const auto &d=metrics.devices[c];const auto count=metrics.sourceCounts[c*2]+metrics.sourceCounts[c*2+1];switch(d.phase){case aero::DevicePhase::Monitoring:return count?QString("Receiving %1 records").arg(count):QString("Initialized — no traffic yet");case aero::DevicePhase::Simulating:return QString("Simulation — %1 records").arg(count);case aero::DevicePhase::Failed:return "Failed: "+QString::fromStdString(d.message);case aero::DevicePhase::Checking:return QString("Checking logical channel");case aero::DevicePhase::Ready:return QString("Configured");case aero::DevicePhase::Disabled:return QString("Disabled");default:return d.message.empty()?QString("Not checked"):QString::fromStdString(d.message);}};
     QStringList drivers;for(auto item:hardwareDiscovery.value("devices").toArray()){auto d=item.toObject();drivers<<d.value("driver_service").toString()+" "+d.value("driver_version").toString()+" / "+d.value("pnp_status").toString();}
@@ -331,7 +369,7 @@ void Window::device() {
     const auto emptyTitle=discoveryRunning?"Scanning for DDC devices":presence=="absent"?"No DDC devices found":
       presence=="unknown"?"Device inventory incomplete":"Windows devices";
     const auto emptyDetail=discoveryRunning?"Checking Windows devices and driver bindings.":
-      "Connect a DDC card and click Rescan DDC, or switch Source above to Offline Simulation.";
+      "Connect a DDC card and click Rescan DDC. To use the simulator, change Source in Recording Setup.";
     empty->showState(table->rowCount()==0,emptyTitle,emptyDetail);
 
     const auto pack=backend.captureConfig.backend==aero::DdcBackend::HelperX86?helper->currentText():

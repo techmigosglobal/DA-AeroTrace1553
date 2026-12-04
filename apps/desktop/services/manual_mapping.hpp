@@ -18,6 +18,7 @@ bool saveManualDrafts(const QJsonObject &);
 QJsonArray normalizeManualCommands(const QJsonArray &commands);
 QString manualRouteLabel(const QJsonObject &command);
 ManualMappingResult checkManualMapping(const QJsonObject &command);
+QString formatManualHexWords(const QString &input, unsigned words, int radix);
 // Returns true when both mappings can consume the same message frame on the same stream.
 bool overlappingManualRoute(const aero::Signal &a,const aero::Signal &b);
 }

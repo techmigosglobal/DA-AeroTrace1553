@@ -1,18 +1,18 @@
 # AeroTrace 1553 — Operator guide
 
-Version 0.7.1 · Windows x64 · Updated 22 November 2026
+Version 0.9.2 · Windows x64 · Updated 4 December 2026
 
 This guide covers installation, offline rehearsal, receive-only DDC acquisition, ICD conversion, plots, signal reports and diagnosis. Software tests do not qualify a physical card, bus connection or electrical transmit inhibit. Limited A-path loopback is recorded in the November 2 SES evidence. Responding RTs, Bus B, simultaneous channels, endurance and reconnect remain the highest-priority qualification work. See current-status.md and SES-Bench-Checklist.md.
 
 ## 1. Install and run
 
-Use the 0.7.1 bench installer for controlled evaluation or build the CMake desktop target for development. See Release-0.7.1.md for verification scope.
+Use the 0.9.2 installer for controlled evaluation or build the CMake desktop target for development. See Release-0.9.2.md for this release’s changes.
 
 ### Installation
 
 1. Use Windows 10 version 1809 or later, or Windows 11, on an x64 computer with writable local storage. Setup requires administrator rights. Verify the installer against its SHA-256 sidecar.
-2. Run `AeroTrace1553-0.7.1-Bench-Setup-x64.exe`. Read and accept the bench-use terms and privacy notice, choose the destination, and review the summary. Setup shows progress, optional file details, and a separate DDC prerequisite check.
-3. Setup removes the previous registered application before upgrading in its existing folder. Stop and save any capture and exit AeroTrace first. To relocate the application, uninstall it first and then select the new folder. Unattended deployment requires `/ACCEPTBENCHNOTICE=0.7.1` in addition to the desired Inno silent options. Start AeroTrace from the Start menu or desktop shortcut.
+2. Run `AeroTrace1553-0.9.2-Setup-x64.exe`. Read and accept the bench-use terms and privacy notice, choose the destination, and review the summary. Setup shows progress, optional file details, and a separate DDC prerequisite check.
+3. Setup removes the previous registered application before upgrading in its existing folder. Stop and save any capture and exit AeroTrace first. To relocate the application, uninstall it first and then select the new folder. Unattended deployment requires `/ACCEPTBENCHNOTICE=0.9.2` in addition to the desired Inno silent options. Start AeroTrace from the Start menu or desktop shortcut.
 
 4. For DDC capture, install the vendor-supported x64 driver and configure the actual logical devices with the vendor's utility. The application package includes the locally selected runtime; it does not silently install or replace card drivers. Use the runtime/driver combination supported by the fitted card. Supplied physical evidence covers SDK 3.6.15 / acexusb 3.6.15.1; other combinations require qualification.
 5. For a PC with its own SDK installation, open **Device setup → Technical details** and enter that SDK folder or its x64 `emacepl.dll`. The package includes separately verified providers for aceXtreme 4.10.2 and 4.4.2.4 runtime fingerprints. Other runtime/header combinations require a separately built and verified provider; version discovery alone does not prove compatibility. With the field blank, `DDC_SDK_ROOT` takes precedence over automatic installed-SDK discovery and packaged fallback. An invalid configured SDK produces an error instead of silently choosing another version. See [SDK selection and compatibility](sdk-compatibility.md).
@@ -42,12 +42,11 @@ Prefer a local disk for the initial bench test. Verify enough free space for bot
 
 The approved Live monitor layout starts with External and Internal side by side and **Grouped by RT**. Incoming RT 03 traffic updates RT 03’s existing row; RT 02 updates its own row. A/B times and totals remain independent. Expand an RT for latest messages by SA or mode code, direction and bus. Latest hexadecimal words are visible in the parent row. **Pause RT display** freezes only this display; raw recording continues. **Chronological records** restores the raw table. Per-pane filters never restrict recording. RT totals are receive-side aggregates and survive raw display-row eviction; up to 128 message routes per RT are listed, while all messages remain on disk. Broadcast and unclassified traffic have separate groups. Identical RT addresses on External/Internal stay separate.
 
-**Monitor & Record** opens by default. **ICD Library** brings together mappings, Engineering, Analysis and the ICD Assistant. Open Device Setup, Bus Analysis, AeroTrace Assistant, Exports & Reports, Preferences, License & Security, Help & Diagnostics, and Recover Recordings directly from the sidebar. Collapse it to icons with **Ctrl+B**.
+**Monitor & Record** opens by default. The sidebar provides direct access to Device Setup, Recording Setup, Signal Mappings, Engineering & Plots, Sessions & Replay, and Help & Diagnostics. Open **AeroTrace Assistant** from **Help & Diagnostics**. Collapse the sidebar to icons with **Ctrl+B**.
 
 | Shortcut | Operation |
 |---|---|
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Monitor / Engineering / Plots |
-| Ctrl+J | Open the separate AeroTrace Assistant window |
 | Ctrl+I | Import an ICD PDF or JSON profile |
 | Ctrl+O | Open the CSV viewer |
 | Ctrl+R | Start/stop capture, depending on current state |
@@ -55,7 +54,7 @@ The approved Live monitor layout starts with External and Internal side by side 
 
 Choose the output folder and run name before starting. The capture status shows per-stream counts, checkpoint progress and display skips. **Stop & save** stops acquisition, drains pending packets, finalizes the raw files and verifies both channel CSVs in the background. After device loss, reconnect and start a new recording explicitly.
 
-In hardware mode, configure devices and buses while stopped, then choose Connect devices. Connection configures the channels without receiving or creating a recording. Start recording is a separate explicit action. Launch, arrival and configuration edits never automatically record. Stop & save retains a healthy connection; Disconnect saves an active recording before releasing it.
+In Device Setup, choose **Rescan DDC** on the first Device Assignment screen and configure the logical devices and buses while stopped. **Connect** and **Disconnect** are in the top bar on every workspace. Connect configures the hardware without starting capture. Choose **Start recording** in Live Monitor to begin capture. **Stop & Save** keeps the connection and is available from the top bar when you leave Live Monitor during a recording. **Disconnect** saves an active recording before releasing it.
 
 ## 4. Offline simulation
 
@@ -89,16 +88,18 @@ The source uses DDC MTI receive-only calls. BC scheduling, active RT emulation, 
 ## 6. Manual mappings and the PDF Assistant
 
 1. Open **ICD Library → Manual mappings** and select **Add command**. Enter the subsystem, RT, subaddress, direction and payload length. Apply channel or bus restrictions if the route needs them.
-2. Select **Add field**. Use one-based payload word numbers, a zero-based LSB, and the documented representation and word order. Choose linear scaling or a custom formula. In a custom formula, x is the decoded field value.
+2. Select **Add field**. AeroTrace numbers payload words and bits from zero. Use the representation and word order in the ICD. Choose linear scaling or a custom formula. In a custom formula, x is the decoded field value.
 3. Enter the raw hex words and independently expected engineering value. Use an absolute tolerance if the reference is rounded. A custom formula needs two distinct passing examples. The preview displays expected, actual and difference. **Save draft** keeps unfinished entries.
 4. Check the command or subsystem in the tree. **Publish selected commands** activates the validated batch while recording is idle.
-5. Start recording, select a matching raw record and choose **Live Engineering**. The selected stream supplies every mapped value and chart for that command. Scroll to see the remaining charts.
+5. Start recording and open **Engineering & Plots → Engineering Table**. Choose the matching channel and bus. Use **Field trends** for synchronized plots of the selected command.
 
-For a synthetic 32-word command, map word 3 as unsigned, with raw `0064`, scale 0.5 and offset −10. The expected value is 40. Select signed integer for word 4 and expect −2 from `FFFE`. Select MSW-first float32 for words 5–6 and expect 12.5 from `4148 0000`.
+For the synthetic 32-word command, map **Word 2** as unsigned, with raw `0064`, scale 0.5 and offset −10. The expected value is 40. Select signed integer for **Word 3** and expect −2 from `FFFE`. Select MSW-first float32 for **Words 4–5** and expect 12.5 from `4148 0000`.
+
+To plot a bit flag, choose **Unsigned integer**, set width to **1**, and enter the zero-based LSB from the ICD. Use scale 1 and offset 0. For LSB 3, `0008` decodes to 1 and `0000` decodes to 0. Set the raw preview to **Binary** to inspect all 16 bits of each word. Choose **IEEE 754 Float64** for a four-word double and select the word order from the ICD.
 
 Use the visible action control or right-click an item in the ICD workspace to remove a PDF or mapping. Review the scope and type DELETE to confirm. Saved recordings and chat history are retained.
 
-Open **AeroTrace Assistant** from the sidebar or with **Ctrl+J**. Attach a PDF and index it. Questions such as `What is TEMP’s unit?` use indexed text and tables. Citations open the original pages. PDF indexing waits until recording and saving finish. Cited lookup works in the base package. For Local RAG, choose **Local model pack…** and select the optional pack's assistant-runtime folder. See [Phase Two](Phase-Two.md) for the Thermal Bench practice ICD.
+Open **Help & Diagnostics → AeroTrace Assistant**. Select **Install extension** and choose the separate `.ragpack`. Open a PDF, then select the source above the chat. Citations open the corresponding PDF page. PDF work waits until recording and saving finish. Use **Save note** or the **Notes** tab to keep important points in local storage. After a successful publication, the sidebar also offers **Engineering & Plots** and **AeroTrace Assistant**.
 
 ## 7. Monitor, engineering values and plots
 
@@ -110,7 +111,7 @@ Use **Focus view** to enlarge the active table while keeping capture controls an
 
 **Engineering Values:** check every active signal's raw words, decoded value/unit, card time and quality. Select the appropriate CH/bus stream. All active mappings are available in the table even when only a subset is shown as summary cards.
 
-**Live Plot Analysis:** choose signal and CH/bus source. Up to eight traces are supported, including added traces. The history is bounded and downsampled for display; it is not a complete-recording archive. Pause affects plots only. Cursor selection resolves to a retained original sample in the selected stream; if the raw record has left the retained analysis window, open its complete recording to inspect it. Export a plot image for a test report.
+**Plotting & Analysis:** choose the channel and bus, then pick a mapping for each chart. Select **Add plot** to show up to four charts or **Compare all** to show four at once. Published one-bit flags appear as 0 and 1 on step plots. Live history is bounded and downsampled. Open the complete recording when you need a sample outside the retained window.
 
 Card time is relative device/source time, displayed with milliseconds and microseconds. Hours do not wrap at midnight. UTC application-log timestamps are a different clock. Do not assume two independent boards are physically synchronized until that is established on the bench.
 
@@ -130,7 +131,11 @@ The Alerts tab shows the recent 512 transitions; its checkboxes filter display. 
 
 ## 10. Capture files and recovery
 
-**Stop & save** finalizes ATD and native packets, then exports `<run name>_EXT.csv` and `<run name>_INT.csv` into the output folder. Filters and display retention affect only the live display. The integrity report distinguishes persisted records, loss reported by the provider and display skips.
+Open **Recording Setup** below **Device Setup**. Choose a run name, CSV folder, and export format. AeroTrace previews both filenames, such as `Bench_0001_EXT.csv` and `Bench_0001_INT.csv`. Each CSV folder has its own sequence. The number advances when the recording is finalized. Export retries keep the original number and filenames.
+
+**Stop & Save** finalizes the raw capture and writes only the two CSV files to the selected CSV folder. Filters and display retention affect only the live display. Open the recording folder or integrity report from **Sessions & Replay**. The archive is under `%LOCALAPPDATA%/AeroTrace/AeroTrace1553/Sessions`. The integrity report lists persisted records, loss reported by the provider, and display skips.
+
+You can open and filter existing files in **CSV Viewer** while AeroTrace records. Use **Recover Recording** to find archived captures awaiting CSV export, including when AeroTrace stopped before exporting. The recovery window also lets you browse older recording folders.
 
 Open **Recover Recordings** and select a folder to recover exports after an interruption. AeroTrace reads the CRC-valid prefix and flags incomplete output. Keep the original ATD and its sidecars. A CRC-valid record describes the bytes received and stored. Compare against an independent traffic reference to establish capture completeness.
 
@@ -192,6 +197,7 @@ If the GUI will not open, use **Collect Diagnostics** from the Start menu or run
 |---|---|
 | Monitor & Record | Configure an output folder, start/stop recording and inspect live traffic |
 | Device Setup | DDC/simulator selection, logical assignments, enabled streams |
+| Recording Setup | Run name and number, CSV folder and format, recording archive and export status |
 | Capture Dashboard | RT response indicators by channel, latched for the run; select an RT for last device time and observed buses |
 | Live Bus Monitor | Filtered raw traffic and inspection |
 | Message Inspector | Original message, words and provenance |
@@ -223,7 +229,7 @@ Earlier SES logs showed driver-open errors before successful November 2 capture 
 3. Enable only present channels/buses. Connect explicitly. AeroTrace checks MTI capability and reports connection and traffic separately. A connection with zero messages can mean no traffic; check the known bench source, wiring and coupling. AeroTrace never substitutes simulator traffic for failed hardware.
 4. For -82, inspect PnP status and matching INF, Card Manager assignments, access permissions and whether RTPro or another analyzer owns the device. Do not replace every driver or flash firmware as a troubleshooting shortcut. See `SES-Bench-Checklist.md` beside this guide.
 5. Version 0.5 defaults to **movable channel windows** inside the workspace, initially side by side. Each window has independent filters, columns, selection and scrolling. Use the Live monitor layout selector or Preferences to choose Tabs. RT grouping adds a display-only pause; chronological tables retain their prior behavior.
-6. Set the output folder and run name in Monitor & Record, then start recording. Select **Stop & save** once. AeroTrace drains, finalizes and verifies the raw and CSV files in the selected folder.
+6. Choose the CSV folder and run name in **Recording Setup**. Start recording in **Live Monitor** and select **Stop & Save** when finished. AeroTrace finalizes and verifies the archived recording, then publishes the two channel CSVs.
 
 7. The completion message gives both channel counts and the CSV destination; the manifest sits beside the raw recording. A disabled/empty channel receives a header-only CSV and a zero count. Never treat zero rows as proof of traffic acquisition. A damaged or failed session is marked incomplete; a failed connection produces no successful recorded run.
 8. If a destination is full, disconnected, locked or unwritable, keep the recording and retry after correcting the destination. A partial failure can leave one completed CSV; it is reported rather than called a successful pair. Retries keep the allocated run name and folder. Changed/unrelated existing files are protected from overwrite.
@@ -266,6 +272,8 @@ Time is relative card time, formatted as elapsed days:hours:minutes:seconds:micr
 Legacy 42-column CSV remains selectable. The detailed diagnostic raw CSV retains its separate native schema. Session manifests stay beside the recording and preserve the selected format, hashes and export counts. Existing files are protected from accidental replacement.
 
 To inspect or convert a saved file, open **Ctrl+O** or **Exports → Open CSV Viewer**. Select the base for unprefixed input words; explicit 0x, 0b and 0o prefixes remain unambiguous. Preview 100 rows at a time. Export a new raw copy in hexadecimal, unsigned decimal, binary or octal, or explicitly confirm published rules and a channel to export engineering values. Conversion runs in the background and can be cancelled. Original files are never changed. An imported CSV does not establish the integrity or acquisition origin of a raw ATD recording.
+
+In **Filter preview**, choose a column, select **Contains** or **Equals**, enter a value, then select **Apply**. The filter searches displayed values throughout the file and keeps the original row numbers. Select **Clear** to restore the first unfiltered page. Export processes the full file.
 
 ## 19. DDC readiness and protocol interpretation
 
@@ -310,9 +318,7 @@ Engineering lists the stored conversion rules. Select a signal, choose an input 
 
 Choose **Plot selected signal** to open Analysis with one large trace. Compare reveals the other panes. The compact **Tools** menu provides cursor inspection, pan, rectangle zoom, previous zoom, Follow, axes/time range, limits, statistics, Focus plot and data export. Manual inspection disables automatic following; Follow resets the axes. Pause affects display only. Statistics describe retained source samples in the visible range, not every sample of an entire long recording. Gaps and backward-time boundaries remain visible; device clocks are not silently aligned. Export saves a plot PNG or retained trace CSV.
 
-**AeroTrace Assistant** opens in its own window. Use New chat, search previous conversations, or Load older messages. New chats inherit the current workspace subsystem; existing conversations retain their ICD and scope. Choose PDF evidence or Published mappings. Table answers retain complete results in pages of 13 rows with page citations. The multiline composer sends with Ctrl+Enter. General engineering references and the last native preview are labeled separately from supplier evidence. Chat never activates mappings or invents conversion settings.
-
-The offline Assistant uses indexed tables and text. OCR and indexing wait until recording and saving finish. Cancel stops the active job and clears queued imports. The source pages provide the evidence for each answer.
+**AeroTrace Assistant** opens from Help & Diagnostics. Select a PDF or choose a second indexed file under **Compare with** to check two revisions. Send questions with **Ctrl+Enter** and use the sources below each answer to check the original pages. Save important answers in **Notes**. Document work pauses during recording and saving.
 
 The startup splash remains for at least five seconds, with static rendering when Windows animations are disabled. Setup includes a subtle signal animation alongside actual installation progress. See Release-0.7.1.md for the installer and verification scope.
 

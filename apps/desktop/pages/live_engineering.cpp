@@ -60,6 +60,9 @@ public:
   void paint(QPainter *painter,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
     const auto &model=*static_cast<const LiveFields *>(index.model());
     const auto row=index.row();
+    const auto &signal=model.profile[model.fields[row]];
+    const bool binary=signal.width==1 && !signal.signedValue && signal.scale==1 && signal.offset==0 &&
+      signal.conversionFormula.empty();
     painter->save();painter->setClipRect(option.rect);
     const auto selected=option.state.testFlag(QStyle::State_Selected);
     painter->fillRect(option.rect,selected?option.palette.alternateBase():option.palette.base());
@@ -77,6 +80,7 @@ public:
         minimum=std::min(minimum,sample.second);maximum=std::max(maximum,sample.second);
       }
       if(minimum<=maximum) {
+        if(binary){minimum=0;maximum=1;}
         const QRectF axes=box.adjusted(85,23,0,-5);
         painter->setPen(option.palette.mid().color());
         painter->drawRect(axes);
@@ -106,6 +110,7 @@ public:
             horizontal=true;
           } else {
             flushHorizontal();
+            if(binary)path.lineTo(point.x(),previous->y());
             path.lineTo(point);
           }
           previous=point;
@@ -124,18 +129,32 @@ public:
 };
 }
 
-void Window::liveEngineering() {
-  const auto record=selectedMonitorRecord();
-  auto existing=findChild<QDialog *>("liveEngineeringDialog");
-  if(existing)existing->close();
-  auto dialog=new QDialog(this);
-  dialog->setObjectName("liveEngineeringDialog");dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle("Live Engineering");
-  const auto available=screen()->availableGeometry();
-  dialog->resize(qMin(1000,available.width()-36),qMin(680,available.height()-45));
+void Window::liveEngineering(bool trends) {
+  if(!trends) {
+    const auto record=selectedMonitorRecord();
+    if(record){
+      analysisChannel=qBound(1u,unsigned(record->channel),2u);
+      analysisBus=qBound(0,int(record->bus),1);
+      const auto mappings=backend.mappings();
+      const auto protocol=aero::interpret(*record);
+      for(unsigned i=0;i<mappings.size();++i) {
+        if(!aero::decodePayload(*record,mappings[i],protocol,backend.exampleContext()))continue;
+        preferredSignalIndex=i;
+        break;
+      }
+    }
+    navigate(6);
+    return;
+  }
+  if(page!=6)navigate(6);
+  if(content->findChild<QWidget *>("liveEngineeringPanel"))return;
+  if(auto tablePage=content->findChild<QWidget *>("EngineeringPage"))tablePage->hide();
+  auto dialog=new QWidget(content);
+  dialog->setObjectName("liveEngineeringPanel");
+  pageLayout->addWidget(dialog,1);
   auto layout=new QVBoxLayout(dialog);
   auto controls=new QHBoxLayout;layout->addLayout(controls);
-  auto records=new QPushButton("Bus records");
+  auto records=new QPushButton("Engineering Table");
   auto focus=new QPushButton("Focus view");
   auto stop=new QPushButton("Stop && save");
   stop->setProperty("primary",true);
@@ -144,13 +163,7 @@ void Window::liveEngineering() {
   desktop::actionIcon(stop,"save",true);
   controls->addWidget(records);controls->addWidget(focus);controls->addWidget(stop);
   connect(stop,&QPushButton::clicked,this,[this]{stopAndSave();});
-  connect(records,&QPushButton::clicked,dialog,[this,dialog] {
-    if(!monitorFocused) {
-      if(page!=4)navigate(4);
-      if(auto button=content->findChild<QPushButton *>("monitorFocusMode"))button->click();
-    } else if(page!=4)navigate(4);
-    dialog->close();
-  });
+  connect(records,&QPushButton::clicked,dialog,[this]{navigate(6);});
   auto routes=new QComboBox;routes->setObjectName("liveCommand");
   auto streams=new QComboBox;streams->setObjectName("liveStream");
   streams->addItems({"CH1 / A","CH1 / B","CH2 / A","CH2 / B"});
@@ -186,12 +199,10 @@ void Window::liveEngineering() {
     compactTable->setVisible(tableMode);
     viewToggle->setText(tableMode?"Strip Charts":"Compact Table");
   });
-  connect(focus,&QPushButton::clicked,dialog,[focus,dialog,chart,delegate] {
-    const bool entering=!dialog->isMaximized();
+  connect(focus,&QPushButton::clicked,dialog,[focus,chart,delegate] {
+    const bool entering=delegate->rowHeight!=234;
     const auto current=chart->indexAt(QPoint(4,4));
     delegate->rowHeight=entering?234:106;
-    if(entering)dialog->showMaximized();
-    else dialog->showNormal();
     focus->setText(entering?"Exit focus":"Focus view");
     desktop::actionIcon(focus,entering?"collapse":"expand");
     chart->doItemsLayout();
@@ -201,11 +212,12 @@ void Window::liveEngineering() {
   layout->addWidget(compactTable,1);
   auto legend=new QLabel("Time on selected stream · 60 s ago → latest",dialog);layout->addWidget(legend);
   auto mappings=new QPushButton("Edit in Signal Mappings →",dialog);desktop::actionIcon(mappings,"edit");layout->addWidget(mappings,0,Qt::AlignLeft);
-  connect(mappings,&QPushButton::clicked,this,[this,dialog]{dialog->close();navigate(12);});
-  const auto protocol=record?std::optional{aero::interpret(*record)}:std::nullopt;
+  connect(mappings,&QPushButton::clicked,dialog,[this]{navigate(12);});
   QSet<QString> seen;
-  int matched=-1;
+  const auto selected=preferredSignalIndex<fields->profile.size()?
+    aero::signalCommandKey(fields->profile[preferredSignalIndex]):std::string{};
   for(const auto &signal:fields->profile) {
+    if(!inWorkspace(signal))continue;
     const auto identifier=QString::fromStdString(aero::signalCommandKey(signal));
     if(seen.contains(identifier))continue;
     seen.insert(identifier);
@@ -213,26 +225,15 @@ void Window::liveEngineering() {
     if(signal.matchWord>=0){route["match_word"]=signal.matchWord;route["match_value"]=int(signal.matchValue);}
     const auto prefix=signal.subsystem.empty()?QString("Active ICD"):QString::fromStdString(signal.subsystem);
     routes->addItem(prefix+" · "+desktop::manualRouteLabel(route),identifier);
-    if(protocol && !protocol->rtToRt && !protocol->mode &&
-       aero::matchesSignalRoute(*record,signal,protocol->payloadCommand) &&
-       (!signal.expectedWordCount || (protocol->payloadCommand.count==signal.expectedWordCount && record->words.size()==signal.expectedWordCount)))
-      matched=routes->count()-1;
   }
-  if(matched>=0) {
-    routes->setCurrentIndex(matched);
-    streams->setCurrentIndex((record->channel-1)*2+record->bus);
-  } else if(record && routes->count()) {
-    routes->insertItem(0,"Selected record has no active mapping",QString());
-    routes->setCurrentIndex(0);
-  } else if(routes->count()) {
-    const auto &signal=fields->profile.front();
-    streams->setCurrentIndex((signal.channel?signal.channel-1:0)*2+qMax(0,signal.bus));
-  }
+  routes->setCurrentIndex(qMax(0,routes->findData(QString::fromStdString(selected))));
+  streams->setCurrentIndex((analysisChannel-1)*2+analysisBus);
   if(monitorFocused && liveFocusStream>=0) {
     const auto previous=routes->findData(liveFocusCommand);
     if(previous>=0){routes->setCurrentIndex(previous);streams->setCurrentIndex(liveFocusStream);}
   }
-  auto poll=[this,routes,streams,chart,compactTable,fields,summary,stop,delegate] {
+  auto poll=[this,dialog,routes,streams,chart,compactTable,fields,summary,stop,delegate] {
+    if(!dialog->isVisible())return;
     const auto latestProfile=backend.mappings();
     if(latestProfile.size()!=fields->profile.size()) {
       fields->profile=latestProfile;
@@ -279,19 +280,9 @@ void Window::liveEngineering() {
   };
   auto select=[routes,fields,chart,poll]{fields->select(routes->currentData().toString());chart->scrollToTop();poll();};
   auto timer=new QTimer(dialog);timer->setInterval(150);
-  const auto monitorInterval=tick.interval();
-  // The covered raw monitor and the plots share the GUI thread. Keep both
-  // current with bounded repaint frequency while acquisition runs independently.
-  tick.setInterval(qMax(monitorInterval,125));
   connect(timer,&QTimer::timeout,dialog,poll);
   connect(routes,&QComboBox::currentIndexChanged,dialog,select);
   connect(streams,&QComboBox::currentIndexChanged,dialog,poll);
-  connect(dialog,&QDialog::finished,this,[this,dialog,timer,monitorInterval]{
-    timer->stop();
-    dialog->setObjectName({});
-    tick.setInterval(monitorInterval);
-    backend.acquisition.setCommandPlot({});
-  });
   dialog->show();
   if(monitorFocused)focus->click();
   select();timer->start();

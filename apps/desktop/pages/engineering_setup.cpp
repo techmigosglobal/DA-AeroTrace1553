@@ -18,8 +18,8 @@ void Window::engineering() {
   form.wordRangeCombo->addItem("Word 0 – 31");
   desktop::actionIcon(form.liveEngineeringButton,"chart",false,16);
   desktop::actionIcon(form.openPlotsButton,"play",true,14);
-  form.liveEngineeringButton->setText(QString());
-  form.liveEngineeringButton->setFixedSize(34,30);
+  form.liveEngineeringButton->setText("Field trends");
+  form.liveEngineeringButton->setAccessibleName("Show field trends in this workspace");
   form.openPlotsButton->setProperty("primary",true);
   desktop::actionIcon(form.useRecord,"save",false,15);
   desktop::actionIcon(form.previewButton,"play",false,15);
@@ -40,7 +40,7 @@ void Window::engineering() {
   connect(form.analysisSource,&QComboBox::currentIndexChanged,content,[this](int value){analysisChannel=value/2+1;analysisBus=value%2;updateEngineeringDetails();});
   connect(form.loadProfileButton,&QPushButton::clicked,content,[this]{navigate(12);});
   if(auto liveBtn=content->findChild<QPushButton *>("liveEngineeringButton"))
-    connect(liveBtn,&QPushButton::clicked,content,[this]{liveEngineering();});
+    connect(liveBtn,&QPushButton::clicked,content,[this]{liveEngineering(true);});
   form.openPlotsButton->setText("Plot selected →");
   connect(form.openPlotsButton,&QPushButton::clicked,content,[this]{recordedCsv.reset();plotRawColumn=-1;navigate(7);});
   const auto mappings=backend.mappings();
@@ -62,13 +62,8 @@ void Window::engineering() {
       void apply() const {
         const int w = tbl->viewport()->width();
         if (w < 100) return;
-        const int p1[6]{16, 18, 18, 10, 22, 16};
-        int u1 = 0;
-        for (int i = 0; i < 5; ++i) { const int cw = w * p1[i] / 100; tbl->setColumnWidth(i, cw); u1 += cw; }
-        tbl->setColumnWidth(5, w - u1);
-        const int cw6 = w * 48 / 100;
-        tbl->setColumnWidth(6, cw6);
-        tbl->setColumnWidth(7, w - cw6);
+        const int weights[8]{16, 11, 12, 7, 13, 13, 12, 16};
+        for (int i = 0; i < 8; ++i) tbl->setColumnWidth(i, qMax(64, w * weights[i] / 100));
         if (overlay) {
           const auto g = tbl->viewport()->geometry();
           overlay->setGeometry(g);

@@ -3,8 +3,13 @@
 #include "diagnostic_log.hpp"
 #include "workbench.hpp"
 #include "record_csv.hpp"
+#include "runtime_paths.hpp"
 #include <limits>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 namespace desktop {
 bool verifiedOfflineFixture(const QString &recording,QString *source) {
   QFile configuration(recording+".configuration.json"),status(recording+".status.txt");
@@ -51,6 +56,221 @@ QString describeSession(const QString &p,const aero::CaptureConfig &c,const QStr
   }
   return writeJson(p+".session.json",o)?QString():"Cannot preserve recording recovery marker";
 }
+namespace {
+QString recordingDataDirectory() {
+  if(QStandardPaths::isTestModeEnabled())return QFileInfo(preferencesPath()).absolutePath();
+  return dataDirectory();
+}
+}
+
+QString recordingArchive() {
+  return recordingDataDirectory()+"/Sessions";
+}
+
+namespace {
+QString canonicalFolder(const QString &path) {
+  const auto canonical=QFileInfo(path).canonicalFilePath();
+  return QDir::cleanPath(QDir::fromNativeSeparators(canonical.isEmpty()?QDir(path).absolutePath():canonical));
+}
+
+QString folderKey(const QString &path) {
+  return QString::fromLatin1(QCryptographicHash::hash(canonicalFolder(path).toCaseFolded().toUtf8(),
+                                                    QCryptographicHash::Sha256).toHex());
+}
+
+QString ledgerPath(const QString &folder) {
+  return recordingDataDirectory()+"/RecordingNumbers/"+folderKey(folder)+".json";
+}
+
+bool retainedRecording(const QString &path) {
+  if(path.isEmpty()||!QFileInfo(path).isFile())return false;
+  const auto scan=aero::scanRecording(std::filesystem::path(path.toStdWString()),[](const auto &,auto){return false;});
+  if(!scan.error.empty())return false;
+  if(scan.count>0)return true;
+  QFile status(path+".status.txt");
+  return status.open(QIODevice::ReadOnly)&&status.readAll().contains("integrity=CLOSED");
+}
+
+bool captureWriteActive(const QString &recording) {
+  const auto descriptor=readJson(recording+".session.json");
+  if(!descriptor.contains("run_label"))return false;
+  const auto ledger=ledgerPath(descriptor.value("export_directory").toString());
+  if(readJson(ledger).value("pending").toString().compare(recording,Qt::CaseInsensitive)!=0)return false;
+  QLockFile lock(ledger+".lock");
+  lock.setStaleLockTime(0);
+  return !lock.tryLock(0);
+}
+
+quint64 lastRun(const QJsonObject &ledger,const QString &folder) {
+  if(!ledger.isEmpty()) {
+    const auto last=ledger.value("last").toString().toULongLong();
+    const auto pending=ledger.value("pending").toString();
+    return retainedRecording(pending)?qMax(last,ledger.value("number").toString().toULongLong()):last;
+  }
+  quint64 last=0;
+  static const QRegularExpression pattern("_([0-9]{4,})_(?:EXT|INT)\\.csv$",
+                                         QRegularExpression::CaseInsensitiveOption);
+  for(const auto &file:QDir(folder).entryList({"*.csv"},QDir::Files)) {
+    const auto match=pattern.match(file);
+    if(match.hasMatch())last=qMax(last,match.captured(1).toULongLong());
+  }
+  return last;
+}
+
+bool isWithin(const QString &path,const QString &root) {
+  return path.compare(root,Qt::CaseInsensitive)==0 ||
+         path.startsWith(root.endsWith('/')?root:root+'/',Qt::CaseInsensitive);
+}
+}
+
+QString numberedRunName(const QString &label,quint64 number) {
+  return label+'_'+QString::number(number).rightJustified(4,'0');
+}
+
+quint64 nextRunNumber(const QString &directory) {
+  if(directory.trimmed().isEmpty())return 0;
+  const auto path=ledgerPath(directory);
+  const auto ledger=readJson(path);
+  if(ledger.isEmpty()&&QFileInfo::exists(path))return 0;
+  const auto number=lastRun(ledger,directory);
+  return number==std::numeric_limits<quint64>::max()?0:number+1;
+}
+
+QString csvStagingDirectory(const QString &directory,QString &error) {
+  const auto target=canonicalFolder(directory);
+  QDir parent(target);
+  if(!parent.cdUp()) {
+    error="Choose a CSV subfolder with a writable parent for temporary export files.";
+    return {};
+  }
+  const auto stage=parent.filePath(".aerotrace-csv-staging");
+  if(isWithin(canonicalFolder(stage),target)||!QDir().mkpath(stage)) {
+    error="Cannot create a staging folder beside the CSV output folder.";
+    return {};
+  }
+  QStorageInfo targetVolume(target),stagingVolume(stage);
+  if(!targetVolume.isValid()||!stagingVolume.isValid()||
+     targetVolume.device()!=stagingVolume.device()||isWithin(canonicalFolder(stage),target)) {
+    error="CSV output and its staging folder must be on the same volume.";
+    return {};
+  }
+#ifdef Q_OS_WIN
+  const auto native=QDir::toNativeSeparators(target).toStdWString();
+  const auto handle=CreateFileW(native.c_str(),FILE_ADD_FILE,
+    FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+  if(handle==INVALID_HANDLE_VALUE) {
+    error="Cannot write CSV files in the selected output folder.";
+    return {};
+  }
+  CloseHandle(handle);
+#else
+  if(!QFileInfo(target).isWritable()) {
+    error="Cannot write CSV files in the selected output folder.";
+    return {};
+  }
+#endif
+  return stage;
+}
+
+RecordingReservation reserveRecording(const QString &directory,const QString &label,
+                                      const aero::CaptureConfig &config,aero::CsvExportOptions options) {
+  RecordingReservation result;
+  if(directory.trimmed().isEmpty()||!QDir().mkpath(directory)) {
+    result.error="Choose a writable CSV output folder.";
+    return result;
+  }
+  const auto output=canonicalFolder(directory);
+  const auto archive=canonicalFolder(recordingArchive());
+  if(isWithin(archive,output)||isWithin(output,archive)) {
+    result.error="Choose a CSV output folder outside the recording archive.";
+    return result;
+  }
+  if(!QDir().mkpath(archive)) {
+    result.error="Cannot create the recording archive.";
+    return result;
+  }
+  if(QStorageInfo(archive).bytesAvailable()<100*1024*1024 ||
+     QStorageInfo(output).bytesAvailable()<100*1024*1024) {
+    result.error="The recording archive and CSV output volumes each require at least 100 MB free.";
+    return result;
+  }
+  const auto staging=csvStagingDirectory(output,result.error);
+  if(staging.isEmpty())return result;
+  QTemporaryFile probe(QDir(staging).filePath("check-XXXXXX"));
+  if(!probe.open()) {
+    result.error="Cannot write to the CSV staging folder.";
+    return result;
+  }
+  result.ledger=ledgerPath(output);
+  if(!QDir().mkpath(QFileInfo(result.ledger).absolutePath())) {
+    result.error="Cannot create the run number store.";
+    return result;
+  }
+  auto lock=std::make_unique<QLockFile>(result.ledger+".lock");
+  lock->setStaleLockTime(0);
+  if(!lock->tryLock(0)) {
+    result.error="Another recording is already using this CSV output folder.";
+    return result;
+  }
+  const auto number=nextRunNumber(output);
+  const auto name=numberedRunName(label,number);
+  if(!number) {
+    result.error="Cannot read the next run number for this folder.";
+    return result;
+  }
+  if(const auto error=validateRunName(label);!error.isEmpty()) {
+    result.error=error;
+    return result;
+  }
+  const auto existing=QDir(output).entryList(QDir::Files|QDir::Dirs|QDir::Hidden|QDir::NoDotAndDotDot);
+  if(existing.contains(name+"_EXT.csv",Qt::CaseInsensitive)||existing.contains(name+"_INT.csv",Qt::CaseInsensitive)) {
+    result.error="The CSV output folder already contains "+name+". Choose a different run name.";
+    return result;
+  }
+  QTemporaryDir session(QDir(archive).filePath("Capture_"+QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz")+"_XXXXXX"));
+  if(!session.isValid()) {
+    result.error="Cannot create a folder for this recording.";
+    return result;
+  }
+  const auto path=QDir(session.path()).filePath(QFileInfo(session.path()).fileName()+".atd");
+  if(const auto error=describeSession(path,config);!error.isEmpty()) {
+    result.error=error;
+    return result;
+  }
+  auto descriptor=readJson(path+".session.json");
+  descriptor["run_label"]=label;
+  descriptor["run_name"]=name;
+  descriptor["run_number"]=QString::number(number);
+  descriptor["export_directory"]=output;
+  descriptor["csv_layout"]=options.layout==aero::CsvLayout::Compact11?"compact11":"legacy42";
+  descriptor["csv_radix"]=int(options.radix);
+  const QJsonObject pending{{"last",QString::number(number-1)},{"pending",path},{"number",QString::number(number)}};
+  if(!writeJson(path+".session.json",descriptor)||!writeJson(result.ledger,pending)) {
+    result.error="Cannot persist the recording and run number.";
+    return result;
+  }
+  session.setAutoRemove(false);
+  result.number=number;
+  result.path=path;
+  result.lock=std::move(lock);
+  return result;
+}
+
+QString finishRecording(RecordingReservation &reservation) {
+  if(!reservation.lock)return {};
+  const auto ledger=readJson(reservation.ledger);
+  const auto keep=retainedRecording(reservation.path);
+  const auto last=keep?reservation.number:reservation.number-1;
+  const bool saved=ledger.value("pending").toString()==reservation.path &&
+      writeJson(reservation.ledger,{{"last",QString::number(last)}});
+  reservation={};
+  return saved?QString():QString("Could not update the run number store. The reservation will be checked on the next recording.");
+}
+
+QString captureExportDirectory(const QString &recording) {
+  return readJson(recording+".session.json").value("export_directory").toString();
+}
+
 QString sessionDisplayName(const QString &recording) {const auto o=readJson(recording+".session.json");return o.value("run_name").toString(QFileInfo(recording).baseName());}
 QString validateRunName(const QString &name) {
   if(name.isEmpty() || name.size()>100 || name.endsWith('.') || name.endsWith(' ') || name.contains(QRegularExpression(R"([<>:"/\\|?*\x00-\x1f])")))return "Use a run name of 1–100 characters without Windows filename punctuation or trailing dots/spaces.";
@@ -77,6 +297,11 @@ SessionExportTarget sessionExportTarget(const QString &recording,const QString &
   const auto entries=QDir(folder).entryList(QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot);
   auto occupied=[&](const QString &name){return entries.contains(name+"_EXT.csv",Qt::CaseInsensitive)||entries.contains(name+"_INT.csv",Qt::CaseInsensitive);};
   auto name=base.left(72-tag.size()-1)+"_"+tag;
+  if(primary.contains("run_label")) {
+    const auto digits=QString::number(primary.value("run_number").toString().toULongLong()).rightJustified(4,'0');
+    const auto label=primary.value("run_label").toString().left(70-tag.size()-digits.size());
+    name=label+'_'+digits+'_'+tag;
+  }
   const auto stem=name;
   for(unsigned n=2;occupied(name);++n)name=stem+"_"+QString::number(n);
   return {name,folder,variantPath};
@@ -106,12 +331,10 @@ QStringList recoverableSessions(const QStringList &roots) {
     QDirIterator files(root,{"*.atd"},QDir::Files,QDirIterator::Subdirectories);
     while(files.hasNext()) {
       const QFileInfo info(files.next());const auto path=info.canonicalFilePath();
-      if(path.isEmpty()||visited.contains(path)||info.size()<=8)continue;visited.insert(path);
+      if(path.isEmpty()||visited.contains(path)||info.size()<8)continue;visited.insert(path);
       const auto descriptor=readJson(path+".session.json");
       if(descriptor["export_state"]=="complete"||!sessionCsvSources(path).isEmpty())continue;
-      // Check one CRC-valid record only. Full prefix validation belongs to export.
-      const auto first=aero::scanRecording(std::filesystem::path(path.toStdWString()),[](const auto &,auto){return false;});
-      if(first.error.empty()&&first.count>0)result<<path;
+      if(!captureWriteActive(path)&&retainedRecording(path))result<<path;
     }
   }
   std::sort(result.begin(),result.end(),[](const QString &a,const QString &b){return QFileInfo(a).lastModified()>QFileInfo(b).lastModified();});
@@ -128,9 +351,9 @@ SessionSaveResult exportSession(const QString &recording,const QString &director
   const auto actualDirectory=intent==SessionExportIntent::Retry?directory:target.directory;
   if(!QDir().mkpath(actualDirectory)){result.error="Cannot create CSV output directory";return result;}
   // Coordinate processes without leaving lock/counter/manifest files in the CSV folder.
-  const auto lockRoot=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/ExportLocks";QDir().mkpath(lockRoot);
-  const auto folderKey=QCryptographicHash::hash(QDir(actualDirectory).absolutePath().toCaseFolded().toUtf8(),QCryptographicHash::Sha256).toHex();
-  QLockFile lock(lockRoot+"/"+folderKey+".lock");lock.setStaleLockTime(0);
+  if(captureWriteActive(recording)) {result.error="The recording is still in progress";return result;}
+  const auto lockRoot=dataDirectory()+"/ExportLocks";QDir().mkpath(lockRoot);
+  QLockFile lock(lockRoot+"/"+folderKey(actualDirectory)+".lock");lock.setStaleLockTime(0);
   if(!lock.tryLock(0)){result.error="Another session export is using this folder";return result;}
   const auto descriptor=target.descriptor;auto session=readJson(descriptor);
   if(variant&&session.isEmpty()) {
@@ -141,7 +364,7 @@ SessionSaveResult exportSession(const QString &recording,const QString &director
   auto validation=aero::scanRecording(std::filesystem::path(recording.toStdWString()),[](const auto &,auto){return false;});
   if(!validation.error.empty()){result.error=QString::fromStdString(validation.error);return result;}
   result.recovered=validation.recovered;
-  const auto absolute=QDir(actualDirectory).absolutePath();
+  const auto absolute=canonicalFolder(actualDirectory);
   result.runName=session.value("run_name").toString();
   if(!result.runName.isEmpty() || session.contains("run_number")) {
     options.layout=session.value("csv_layout").toString()=="compact11"?aero::CsvLayout::Compact11:aero::CsvLayout::Legacy42;
@@ -149,7 +372,7 @@ SessionSaveResult exportSession(const QString &recording,const QString &director
   }
   result.run=session.value("run_number").toVariant().toULongLong();
   if(result.runName.isEmpty() && result.run)result.runName="run"+QString::number(result.run);
-  if(!result.runName.isEmpty() && (session.value("export_directory").toString()!=absolute || (intent==SessionExportIntent::Retry&&!runName.isEmpty() && runName!=result.runName))) {result.error="This session already has an allocated name and folder. Retry with "+result.runName+" in "+session.value("export_directory").toString();return result;}
+  if(!result.runName.isEmpty() && (canonicalFolder(session.value("export_directory").toString()).compare(absolute,Qt::CaseInsensitive)!=0 || (intent==SessionExportIntent::Retry&&!runName.isEmpty() && runName!=result.runName))) {result.error="This session already has an allocated name and folder. Retry with "+result.runName+" in "+session.value("export_directory").toString();return result;}
   if(result.runName.isEmpty()) {
     result.runName=target.name;
     if(auto error=validateRunName(result.runName);!error.isEmpty()){result.error=error;return result;}
@@ -183,9 +406,16 @@ SessionSaveResult exportSession(const QString &recording,const QString &director
   }
   session["export_state"]="exporting";writeJson(descriptor,session);
   const QFileInfo before(recording);const auto sourceSize=before.size();const auto sourceModified=before.lastModified();
-  if(progress)progress(SessionSavePhase::Writing);
-  QTemporaryFile external(prefix+"_EXT.XXXXXX.tmp"),internal(prefix+"_INT.XXXXXX.tmp");
+  const auto staging=csvStagingDirectory(actualDirectory,result.error);
+  if(staging.isEmpty()) {
+    session["export_state"]="failed";session["export_error"]=result.error;
+    writeJson(descriptor,session);
+    return result;
+  }
+  QTemporaryFile external(QDir(staging).filePath("external-XXXXXX.tmp"));
+  QTemporaryFile internal(QDir(staging).filePath("internal-XXXXXX.tmp"));
   if(!external.open()||!internal.open()){result.error="Cannot open both CSV destinations; recording retained";session["export_state"]="failed";session["export_error"]=result.error;writeJson(descriptor,session);return result;}
+  if(progress)progress(SessionSavePhase::Writing);
   const QByteArray header=QByteArray::fromHex("efbbbf")+QByteArray::fromStdString(aero::sessionCsvHeader(options));
   bool ok=external.write(header)==header.size() && internal.write(header)==header.size();
   QByteArray externalBuffer,internalBuffer;externalBuffer.reserve(262144);internalBuffer.reserve(262144);
@@ -217,7 +447,7 @@ SessionSaveResult exportSession(const QString &recording,const QString &director
     // Persist ownership before publication. A crash after rename remains retryable.
     owned[path]=digest;session["published_hashes"]=owned;
     if(!writeJson(descriptor,session))return false;
-    // Rename from the same directory without replacing an existing file.
+    // Publish within the same volume without replacing an existing file.
     if(!staged.rename(path))return false;
     staged.setAutoRemove(false);return true;
   };

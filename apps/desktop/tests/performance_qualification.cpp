@@ -38,11 +38,11 @@ bool Window::performanceTest(const QString &directory){
   for(int c=0;c<2;++c){settings.setValue(QString("pane%1Bus").arg(c),"");settings.setValue(QString("pane%1Rt").arg(c),-1);settings.setValue(QString("pane%1Search").arg(c),"");}settings.setValue("monitorRowMode","rt");settings.setValue("monitorLayout","windows");
   auto generated=std::make_shared<aero::QualificationCounter>();bool passed=backend.acquisition.startConfigured(path,backend.captureConfig,std::make_unique<aero::QualificationSource>(50000,generated,allCharts));
   tick.setInterval(50);resize(1700,1000);navigate(4);
-  QPointer<QDialog> liveChart;
+  QPointer<QWidget> liveChart;
   QPointer<QListView> liveRows;
   if(allCharts) {
-    liveEngineering();
-    liveChart=findChild<QDialog *>("liveEngineeringDialog");
+    liveEngineering(true);
+    liveChart=findChild<QWidget *>("liveEngineeringPanel");
     if(liveChart)liveRows=liveChart->findChild<QListView *>("liveFieldCharts");
   }
   std::array<bool,32> chartFields{};
@@ -115,7 +115,7 @@ bool Window::performanceTest(const QString &directory){
   if(allCharts) {
     plotSamples=std::count(chartFields.begin(),chartFields.end(),true);
     passed&=plotSamples==chartFields.size() && chartBudget;
-    if(liveChart){liveChart->grab().save(directory+"/live-fields.png");liveChart->close();}
+    if(liveChart){liveChart->grab().save(directory+"/live-fields.png");navigate(6);}
   }
   backend.stopRecording();
   const auto total=generated->snapshot().second;

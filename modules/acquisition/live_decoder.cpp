@@ -40,6 +40,13 @@ void LiveDecoder::selectCommandPlot(CommandPlotSelection selection) {
       if(signalCommandKey(profile[index])==selection.command) {
         commandSlots[index]=int(commandHistory.size());
         commandHistory.emplace_back();
+        if(selection.channel>=1 && selection.channel<=2 && selection.bus<2) {
+          const auto &latest=sourceValues[(selection.channel-1)*2+selection.bus][index];
+          if(latest.value) {
+            commandHistory.back().append(latest.timestampNs,latest.value);
+            commandNewest=std::max(commandNewest,latest.timestampNs/1e9);
+          }
+        }
       }
     }
   }

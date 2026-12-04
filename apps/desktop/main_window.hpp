@@ -1,10 +1,10 @@
 #pragma once
+#include "services/session_store.hpp"
 #include "ui_helpers.hpp"
 #include "widgets/plot.hpp"
 #include "models/record_model.hpp"
 #include "models/rt_record_model.hpp"
 #include "workbench.hpp"
-#include "services/local_inference.hpp"
 #include "services/recorded_csv.hpp"
 #include "pages/page_catalog.hpp"
 class Window : public QMainWindow {
@@ -48,10 +48,13 @@ class Window : public QMainWindow {
   std::shared_ptr<std::atomic<quint64>> replayGeneration=std::make_shared<std::atomic<quint64>>(0);
   std::shared_ptr<std::vector<aero::RtActivity>> replayCheckpoints;
   aero::RtActivity replayActivity;
-  QWidget *saveControls(bool compact=false);
+  void recordingSetup();
+  void finishCaptureReservation();
+  void cancelCsvPreviews(QWidget *root);
   bool chooseSaveDestination();
   void exportFinalizedSession(const QString &,bool retry=false);
   void beginSaveProgress();
+  QStringList recordingRoots() const;
   void scanUnfinishedRecordings(const QString &folder);
   void reviewMappingDrafts();
   void reviewMappingDraft(const QString &path);
@@ -77,11 +80,10 @@ class Window : public QMainWindow {
   bool discoveryRunning{},savingSession{},closingCapture{};
   bool cardManagerRefreshPending{};
   QMetaObject::Connection cardManagerReactivation;
-  QString sessionSaveState;
+  QString sessionSaveState, pendingCsvRetry;
 
 
   aero::Workbench backend;
-  desktop::LocalInference inference{this};
   QTimer tick;
   QSettings settings;
   int page = 0;
@@ -90,13 +92,13 @@ class Window : public QMainWindow {
   QSlider *scrub{};
   QLabel *replayTime{};
   QString currentFile, sessionDir;
+  desktop::RecordingReservation activeRun;
   QLineEdit *signalId{}, *signalUnit{}, *scaleEdit{}, *offsetEdit{}, *rawEdit{};
   QSpinBox *rtEdit{}, *saEdit{}, *wordEdit{}, *widthEdit{}, *lsbEdit{}, *expectedWordCountEdit{};
   QComboBox *signedEdit{}, *directionEdit{};
   QComboBox *numericTypeEdit{}, *wordOrderEdit{};
   QLabel *preview{};
   QLabel *decodedPreview{}, *scalePreview{}, *engineeringPreview{};
-  QLineEdit *exportFolder{};
   QList<QCheckBox *> preferenceChecks;
   QSpinBox *fpsEdit{};
   QTableWidget *sessionTable{};
@@ -115,7 +117,8 @@ class Window : public QMainWindow {
   QString eventText;
   std::string editingSignalId;
   QStackedWidget *workspaceStack{};
-  QPushButton *csvNavigation{};
+  QPushButton *csvNavigation{}, *recordingNavigation{}, *globalStopSave{};
+  QList<QPointer<QWidget>> retiredPages;
   QPushButton *recoveryNavigation{};
   QJsonObject workspaceDocument;
   QString workspacePdf,workspaceSubsystem,workspaceScopeKey;
@@ -135,8 +138,9 @@ class Window : public QMainWindow {
   std::array<QPushButton *, 5> workflowStepButtons{};
   QFrame *workflowStepper{};
   QPushButton *signalPillButton{};
+  QPushButton *assistantNavigation{};
   QFrame *sidebar{};
-  QPushButton *sidebarToggle{},*captureButton{};
+  QPushButton *sidebarToggle{},*captureButton{},*disconnectButton{};
   bool sidebarCollapsed{},monitorFocused{},sidebarBeforeFocus{},connecting{},automaticHeld{},connectionIsRecording{},disconnectAfterSave{};
   std::future<bool> connectionFuture;
   QTabBar *deviceTabs{};
@@ -148,6 +152,7 @@ class Window : public QMainWindow {
   int selectedMonitorColumn{},plotRawColumn{-1};
   unsigned preferredSignalIndex{},analysisChannel{1};int analysisBus{};
   std::array<QString,4> plotPanelIds;
+  int visiblePlotCount{1};
   bool plotPanelsInitialized{};
   QString replayProfileDescription;
   QStringList extraPlotIds;
@@ -237,6 +242,9 @@ public:
   void collectDiagnostics();
   void startCapture();
   void setupOperatorShell();
+#ifdef AEROTRACE_DOCINTEL_EXTENSION
+  void openAeroTraceAssistant();
+#endif
   void setSidebarCollapsed(bool);
   void refreshOperatorState();
   void finishConnection();
@@ -269,7 +277,7 @@ public:
   QJsonObject manualRegistry;
   QString publishProfile(const std::vector<aero::Signal> &,const QJsonObject *manual=nullptr);
   void manualMappings();
-  void liveEngineering();
+  void liveEngineering(bool trends=false);
   bool manualMappingTest(const QString &directory,const QString &pdf,const QString &runtime);
   void reviewSignals(QJsonArray rows={}, const QString &csv={}, bool replace=false);
   QPointer<QDialog> signalReviewDialog;

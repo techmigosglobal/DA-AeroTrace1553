@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AeroTrace1553 VERSION 0.7.4 LANGUAGES CXX)
+project(AeroTrace1553 VERSION 0.9.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -87,36 +87,6 @@ if(AEROTRACE_RELEASE_IPO)
       PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
   endif()
 endif()
-set(AEROTRACE_DOCUMENT_PYTHON "" CACHE FILEPATH "Python with AeroTrace document dependencies")
-set(document_python_candidates "${AEROTRACE_DOCUMENT_PYTHON}"
-  "${PROJECT_SOURCE_DIR}/out/document-runtime/Scripts/python.exe"
-  "${PROJECT_SOURCE_DIR}/out/document-runtime-local/Scripts/python.exe"
-  "$ENV{ProgramFiles}/AeroTrace1553/document-runtime/python.exe"
-  "$ENV{LOCALAPPDATA}/Programs/AeroTrace1553/document-runtime/python.exe")
-set(AEROTRACE_DOCUMENT_PYTHON "")
-foreach(candidate IN LISTS document_python_candidates)
-  if(EXISTS "${candidate}")
-    execute_process(COMMAND ${CMAKE_COMMAND} -E env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-      "${candidate}" -c "import numpy, onnxruntime, pdfplumber"
-      RESULT_VARIABLE python_healthy OUTPUT_QUIET ERROR_QUIET TIMEOUT 60)
-    if(python_healthy EQUAL 0)
-      set(AEROTRACE_DOCUMENT_PYTHON "${candidate}")
-      set(AEROTRACE_DOCUMENT_PYTHON "${candidate}" CACHE FILEPATH "Python with AeroTrace document dependencies" FORCE)
-      break()
-    else()
-      message(WARNING "Document runtime health check failed for ${candidate}: ${python_healthy}; document tests are unavailable")
-    endif()
-  endif()
-endforeach()
 if(AEROTRACE_BUILD_GUI)
   add_subdirectory(apps/desktop)
-endif()
-if(AEROTRACE_DOCUMENT_PYTHON)
-  message(STATUS "Document runtime: ${AEROTRACE_DOCUMENT_PYTHON}")
-  add_test(NAME offline_pdf_ocr_and_retrieval
-    COMMAND "${AEROTRACE_DOCUMENT_PYTHON}" "${PROJECT_SOURCE_DIR}/tools/document_worker/tests.py")
-  set_tests_properties(offline_pdf_ocr_and_retrieval PROPERTIES TIMEOUT 240 ENVIRONMENT "PYTHONUTF8=1")
-  add_test(NAME icd_pdf_fixture COMMAND "${AEROTRACE_DOCUMENT_PYTHON}"
-    "${PROJECT_SOURCE_DIR}/tools/document_worker/tests.py" --write-fixture "${CMAKE_BINARY_DIR}/test-results/icd-fixture.pdf")
-  set_tests_properties(icd_pdf_fixture PROPERTIES FIXTURES_SETUP icd_pdf)
 endif()

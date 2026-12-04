@@ -7,7 +7,8 @@ struct PageDefinition {
   const char *form;
   const char *reference;
 };
-inline constexpr std::array<PageDefinition,18> pages{{
+inline constexpr int csvViewerPage=18, recordingSetupPage=19;
+inline constexpr std::array<PageDefinition,20> pages{{
   {"License Gate","license_page.ui","01_License_Gate.png"},
   {"Welcome","welcome_page.ui","02_Welcome.png"},
   {"Device Setup","device_page.ui","03_Device_Setup.png"},
@@ -25,6 +26,8 @@ inline constexpr std::array<PageDefinition,18> pages{{
   {"Exports & Reports","exports_page.ui","15_Exports_and_Reports.png"},
   {"License & Security","security_page.ui","16_License_and_Security.png"},
   {"Preferences","preferences_page.ui","17_Preferences.png"},
-  {"Help & Diagnostics","diagnostics_page.ui","18_Help_and_Diagnostics.png"}
+  {"Help & Diagnostics","diagnostics_page.ui","18_Help_and_Diagnostics.png"},
+  {"CSV Viewer","",""},
+  {"Recording Setup","",""}
 }};
 }

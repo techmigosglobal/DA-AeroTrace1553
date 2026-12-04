@@ -45,30 +45,12 @@ struct RecordedCsvResult {QString error;bool cancelled{},omittedSegments{};std::
 inline RecordedCsvResult readRecordedCsv(const RecordedCsvRequest &request,const std::atomic_bool &cancel) {
   RecordedCsvResult result;quint64 row=0;
   try{
-    QFile file(request.path);
-    if(!file.open(QIODevice::ReadOnly))throw std::runtime_error(file.errorString().toStdString());
+    const bool atd=request.path.endsWith(".atd",Qt::CaseInsensitive);
     const QFileInfo identity(request.path);
     const auto inputBytes=identity.size();const auto inputModified=identity.lastModified();
-    const CsvInput csv(file);
     if(request.traces.empty()||request.traces.size()>4)throw std::runtime_error("Select one to four traces");
     if(request.channel<1||request.channel>2||request.bus>1)throw std::runtime_error("Select one source channel and bus");
-    const auto dataStart=file.pos();qint64 envelopeStart=dataStart,envelopeBytes=inputBytes-dataStart;
-    if(request.first||request.last){
-      // Locate the selected range before allocating display buckets. Otherwise
-      // zooming into a small part of a large file would still retain only the
-      // few buckets allotted to that part of the original file.
-      qint64 first=-1,last=dataStart;
-      while(!file.atEnd()){
-        if(cancel.load()){result.cancelled=true;return result;}
-        const auto offset=file.pos();const auto bytes=csvRow(file);if(bytes.trimmed().isEmpty())continue;
-        ++row;const auto cells=csvCells(bytes);csv.validate(cells);const auto time=csvTime(cells[0],csv.compact);
-        if(cells[4]!=(request.bus?"B":"A")||(request.first&&time<*request.first)||(request.last&&time>*request.last))continue;
-        if(first<0)first=offset;last=file.pos();
-      }
-      if(first>=0){envelopeStart=first;envelopeBytes=last-first;}
-      if(!file.seek(dataStart))throw std::runtime_error("Cannot rewind CSV for range analysis");
-      row=0;
-    }
+    qint64 envelopeStart=0,envelopeBytes=inputBytes;
     result.series.resize(request.traces.size());
     struct Bucket {
       qint64 slot{-1};
@@ -97,17 +79,12 @@ inline RecordedCsvResult readRecordedCsv(const RecordedCsvRequest &request,const
         if(!b.omit&&series.points.size()<budget)series.points.append({{seconds,std::numeric_limits<double>::quiet_NaN()},0});
       }
     };
-    while(!file.atEnd()){
-      if(cancel.load()){result.cancelled=true;return result;}
-      const auto offset=file.pos();const auto bytes=csvRow(file);
-      if(bytes.trimmed().isEmpty())continue;
-      ++row;const auto cells=csvCells(bytes);csv.validate(cells);
-      if(cells[4]!=(request.bus?"B":"A"))continue;
-      const auto record=csv.record(cells,request.radix,request.channel,row);
+    const auto consume=[&](const aero::Record &record,qint64 offset) {
+      if(record.channel!=request.channel||record.bus!=request.bus)return;
       const auto protocol=aero::interpret(record);
       const auto &command=protocol.payloadCommand;
-      if(command.rt!=request.route.rt||command.sa!=request.route.sa||command.transmit!=request.route.transmit||command.mode!=request.route.mode||(request.route.count&&command.count!=request.route.count))continue;
-      if((request.first&&record.timestampNs<*request.first)||(request.last&&record.timestampNs>*request.last))continue;
+      if(command.rt!=request.route.rt||command.sa!=request.route.sa||command.transmit!=request.route.transmit||command.mode!=request.route.mode||(request.route.count&&command.count!=request.route.count))return;
+      if((request.first&&record.timestampNs<*request.first)||(request.last&&record.timestampNs>*request.last))return;
       const auto x=record.timestampNs/1e9;
       const auto slot=qint64((static_cast<long double>(offset-envelopeStart)*2048)/std::max<qint64>(1,envelopeBytes));
       for(size_t i=0;i<request.traces.size();++i){
@@ -130,10 +107,53 @@ inline RecordedCsvResult readRecordedCsv(const RecordedCsvRequest &request,const
         if(*value>b.maximum->point.y())b.maximum=point;
         b.last=point;
       }
+    };
+    if(atd){
+      const auto scan=aero::scanRecording(std::filesystem::path(request.path.toStdWString()),
+        [&](const aero::Record &record,std::uint64_t offset) {
+          if(cancel.load())return false;
+          ++row;
+          consume(record,qint64(offset));
+          return true;
+        });
+      if(cancel.load()){result.cancelled=true;return result;}
+      if(!scan.error.empty())throw std::runtime_error(scan.error);
+    } else {
+      QFile file(request.path);
+      if(!file.open(QIODevice::ReadOnly))throw std::runtime_error(file.errorString().toStdString());
+      const CsvInput csv(file);
+      const auto dataStart=file.pos();envelopeStart=dataStart;envelopeBytes=inputBytes-dataStart;
+      if(request.first||request.last){
+        // Locate the selected range before allocating display buckets. Otherwise
+        // zooming into a small part of a large file would still retain only the
+        // few buckets allotted to that part of the original file.
+        qint64 first=-1,last=dataStart;
+        while(!file.atEnd()){
+          if(cancel.load()){result.cancelled=true;return result;}
+          const auto offset=file.pos();const auto bytes=csvRow(file);if(bytes.trimmed().isEmpty())continue;
+          ++row;const auto cells=csvCells(bytes);csv.validate(cells);const auto time=csvTime(cells[0],csv.compact);
+          if(cells[4].trimmed()!=(request.bus?"B":"A")||(request.first&&time<*request.first)||(request.last&&time>*request.last))continue;
+          if(first<0)first=offset;last=file.pos();
+        }
+        if(first>=0){envelopeStart=first;envelopeBytes=last-first;}
+        if(!file.seek(dataStart))throw std::runtime_error("Cannot rewind CSV for range analysis");
+        row=0;
+      }
+      while(!file.atEnd()){
+        if(cancel.load()){result.cancelled=true;return result;}
+        const auto offset=file.pos();
+        const auto bytes=csvRow(file);
+        if(bytes.trimmed().isEmpty())continue;
+        ++row;
+        const auto cells=csvCells(bytes);
+        csv.validate(cells);
+        if(cells[4].trimmed()!=(request.bus?"B":"A"))continue;
+        consume(csv.record(cells,request.radix,request.channel,row),offset);
+      }
     }
     for(size_t i=0;i<result.series.size();++i)flush(i);
     const QFileInfo after(request.path);
-    if(after.size()!=inputBytes||after.lastModified()!=inputModified)throw std::runtime_error("CSV changed while reading; reopen the file");
+    if(after.size()!=inputBytes||after.lastModified()!=inputModified)throw std::runtime_error("Recording changed while reading; reopen the file");
   }catch(const std::exception &e){result.error=QString("CSV row %1: %2").arg(row).arg(QString::fromUtf8(e.what()));}
   return result;
 }

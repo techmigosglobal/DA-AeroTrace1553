@@ -648,3 +648,120 @@ The current codebase-memory index and graphify review artifacts must be
 refreshed after material UI edits. Keep `.codebase-memory` and `graphify-out`
 metadata tied to the same checkout, and treat older release sections above as
 historical evidence rather than current shell behavior.
+
+## 0.7.5 local review build — 26 November 2026
+
+`main` was fast-forwarded from 0.7.3 to GitHub commit
+`95dfdbca9fad31e6bbc582bf1556a0fe19414b77` (the upstream v0.7.4 UI/CSV
+update). The local release bump sets CMake and Windows resources to 0.7.5;
+`scripts/build-release-075.ps1` wraps the existing release workflow.
+
+The installer is
+`dist/installers/AeroTrace1553-0.7.5-Bench-Setup-x64.exe` with SHA-256
+`754E4B7464C5E3D7DD7D1C77FCE4B4B6C08ED42948B13B676D869DBB73B2F516` and
+receipt `dist/installers/AeroTrace1553-0.7.5-Bench-Setup-x64.exe.receipt.json`.
+The payload is a review bundle with 1,997 files and no generative/embedding
+assets. Native CTest built successfully but passed 37/39: the two failures are
+legacy UI assertions for pre-0.7.4 sidebar/icon/stepper behavior. The
+deterministic capture retained 3,776,538 records with exact stream/CSV
+reconciliation but failed the 250 ms heartbeat gate at 339 ms. Provider packs,
+x86 helper checks, and document-worker tests passed. Physical DDC, clean
+installation/upgrade, redistribution authorization, and complete-bundle gates
+remain unqualified or blocked; do not call this production acceptance.
+
+## 0.7.6 Lite review build — 26 November 2026
+
+See docs/Release-0.7.6.md and the build helper scripts/build-release-076.ps1.
+Lite stages the native desktop, three existing DDC provider packs and the
+existing x86 helper. It omits installed Python, PDF files, OCR, the document
+worker and model assets. Keep document source, fixture inputs, previous
+releases and user data for compatibility. Build-time DDC pack and dependency
+audit scripts still run on host Python. The shipped manual pack staging
+command uses Windows PowerShell and retains manifest and runtime validation.
+
+The 0.7.6 x64 installer is 16,170,784 bytes with SHA-256
+4069EB86C7733C3A66497636AB0947C71F5049529DADBA7BD720058AAB83F52E.
+The extracted payload matched staging and all 23 DDC provider/helper files
+matched 0.7.5. Native CTest passed 36/36 and staged GUI checks passed at
+100% and 150%. Keep the five-second splash minimum and reduced-motion support.
+Only the startup splash and setup animation were changed. See the installer
+receipt and out/test-results/076-20261126-220547 for software checks and gates.
+The 0.7.6 artifact is a review build. Physical DDC, actual install/upgrade
+and interactive setup animation acceptance remain unverified.
+
+Both extended 0.7.6 capture runs reconciled all records and CSV contents.
+Maximum GUI heartbeat gaps were 375 ms and 264 ms against the 250 ms gate.
+
+## CSV viewer and monitor review — 27 November 2026
+
+The viewer retains readable rows when a field cannot be decoded and reports
+the affected rows. Legacy 42-column exports keep their named columns when
+the supplier appends only empty padding. Map to ICD uses the native command
+decoder for route, word count, and bus. A verified export, the chosen CSV
+channel, or the ATD record determines the channel. ATD plots read native
+records and filter the selected stream.
+
+The monitor hides the entire empty connection-result panel when stale DDC
+state carries no current operator action. Relevant DDC failures, cleanup
+feedback, and connection progress still appear.
+
+All six local CSV fixtures opened in the rebuilt viewer. A full parser scan
+of the same files covered 325,538 rows and checked unchanged source hashes.
+The focused DDC software fixture verified mapping publication, engineering
+conversion and charts. The viewer, RT monitor, operator, session and CSV
+parser checks passed across the initial run and focused rerun. See
+out/test-results/20261127-csv-ui-review. The v0.7.6 installer predates this work.
+
+## Optional DocIntel extension — 29 November 2026
+
+Set `AEROTRACE_DOCINTEL_SOURCE` to the DocIntel checkout to compile the optional
+extension loader. Help & Diagnostics opens the PDF Assistant. The single
+`.ragpack` contains the native worker, PDFium and both local models. The worker
+uses private pipes and keeps its library in the DocIntel application data folder.
+The host pauses the worker during recording or saving.
+
+See `docs/AEROTRACE_EXTENSION.md` in the DocIntel checkout for build and test
+details. The software smoke test uses an isolated profile. It covers archive
+activation, import, page citations, chat alignment and invalid upgrade recovery.
+
+The DocIntel-enabled AeroTrace 0.7.6 installer and the `.ragpack` ship as
+separate files. Stage the host with `scripts/package.ps1` using the CMake build
+that enables the loader, then compile with `scripts/build-installer.ps1`. The
+installer payload excludes the extension and model files.
+
+The installer animates its signal during file copying and DDC inspection.
+The startup splash keeps moving until the workspace is ready to open and
+retains the existing five-second minimum. Both follow the Windows animation
+setting. The interactive installer was exercised with a per-user fixture in an
+isolated desktop. The installed payload was verified against the release EXE,
+and its extension smoke test passed. The existing system installation was
+checked in inspection mode.
+
+## AeroTrace 0.8.0 workflow review — 30 November 2026
+
+Device Assignment owns Rescan DDC. The shared header owns Connect and
+Disconnect across workspaces. CSV Viewer filters the full file in the
+background and preserves source row numbers. Conversion exports still use the
+full source. See `docs/Release-0.8.0.md` and the operator guide.
+
+The packaged executable passed manual publication, hex conversion and live
+trace checks with the simulator and the DDC SDK fixture. The DDC connection
+fixture verified scanning, the shared header, and disconnect-after-save.
+The GUI capture timing test passed in isolation. The separate DocIntel
+extension passed its packaged import and citation smoke test. Physical DDC
+capture and an elevated upgrade of the existing installation were outside
+these checks.
+
+## AeroTrace 0.9.2 recording workflow — 4 December 2026
+
+CSV Viewer and Recording Setup use the shared page lifecycle. Capture stays
+independent of the active page. The window tracks detached pages
+until Qt deletes them and disposes any remaining pages before model teardown.
+
+New recordings archive ATD files and their reports under local app data in
+`Sessions`. The selected export folder receives the channel CSVs. Stage CSVs
+on the destination volume outside that folder and retain existing files when
+publication collides. Run numbers are per canonical export folder and stored in
+`RecordingNumbers` beside the archive. Preserve both locations through upgrades.
+Use the existing session descriptors for export retries and legacy sessions.
+See `docs/Release-0.9.2.md` and the operator guide for the operator workflow.

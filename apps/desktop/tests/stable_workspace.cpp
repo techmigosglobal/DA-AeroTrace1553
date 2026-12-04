@@ -11,7 +11,7 @@ bool Window::stableWorkspaceTest(const QString &directory) {
   backend.profile={s};preferredSignalIndex=0;setSidebarCollapsed(false);resize(1366,768);show();navigate(6);settle();
   setProperty("icdArchivePending",true);check(!publishProfile({}).isEmpty()&&backend.profile.size()==1&&backend.profile.front().id==s.id,"A pending archive prevents another publication from replacing its rollback context");setProperty("icdArchivePending",false);
   check(nav[6]->isVisible()&&(!nav[7]||!nav[7]->isVisible())&&nav[12]->text()=="Signal Mappings"&&nav[6]->isChecked(),"Engineering & Plots and Signal Mappings share guided sidebar structure");
-  check(!sidebarCollapsed&&sidebar->width()==220,"Entering the workspace preserves the operator's expanded navigation");
+  check(!sidebarCollapsed&&sidebar->width()==210,"Entering the workspace preserves the operator's expanded navigation");
   auto raw=content->findChild<QPlainTextEdit *>("rawWords");auto preview=content->findChild<QPushButton *>("previewButton");auto result=content->findChild<QPlainTextEdit *>("previewResult");
   check(raw&&preview&&result&&plots.empty(),"Engineering shows mapping setup and preview without a live trend or numeric tiles");
   if(raw&&preview&&result){raw->setPlainText("3F80 0000");preview->click();check(result->property("decodedValue").toDouble()==1.,"MSW-first IEEE 754 raw words decode through the native service");const auto bounds=content->geometry(),table=qualityTable->geometry();for(int i=0;i<120;++i){raw->setPlainText(i%2?"7F7F FFFF":"BF80 0000");preview->click();refreshDataViews();settle();}check(content->geometry()==bounds&&qualityTable->geometry()==table,"Extreme changing numeric results do not resize the layout");}
@@ -33,13 +33,24 @@ bool Window::stableWorkspaceTest(const QString &directory) {
     plots.front()->setAxes(0,.5);check(!plots.front()->followsLive(),"Manual axes disable live follow");plots.front()->resetView();check(plots.front()->followsLive(),"Follow restores automatic axes");
     auto focus=content->findChild<QPushButton *>("focusPlot");if(focus){focus->click();settle();check(!sidebar->isVisible(),"Focus plot hides surrounding navigation");focus->click();settle();check(sidebar->isVisible()&&!sidebarCollapsed,"Leaving focus restores the operator's navigation state");}else check(false,"Focus action exists");
   }
-  if(auto compare=content->findChild<QPushButton *>("restorePlotsButton")){compare->setChecked(true);settle();check(plots.size()==4&&std::all_of(plots.begin(),plots.end(),[](auto plot){return plot->isVisible();}),"Comparison exposes four separate signal panes");compare->setChecked(false);settle();}
+  if(auto add=content->findChild<QPushButton *>("addSignalButton")){
+    check(add->isVisible()&&add->isEnabled(),"Add plot is visible beside the single plot");
+    for(int count=2;count<=4;++count){
+      add->click();
+      settle();
+      check(std::count_if(plots.begin(),plots.end(),[](auto plot){return plot->isVisible();})==count,
+            QString("Add plot exposes %1 signal panes").arg(count));
+    }
+    check(!add->isEnabled(),"Add plot stops at four panes");
+    content->findChild<QPushButton *>("restorePlotsButton")->setChecked(false);
+    settle();
+  }else check(false,"Add plot is available");
   if(plots.size()>1){plots[0]->onPick(QPointF(0,0));plots[1]->setSeries({{0,42},{1,43}});plots[1]->onPick(QPointF(0,42));check(cursorAValue&&cursorAValue->y()==42&&cursorDeltaLabel->text()=="Δt / ΔY","Switching comparison traces starts a new cursor pair");const auto originalChannel=plots[1]->property("sourceChannel");plots[1]->setProperty("sourceChannel",2);plots[1]->onPick(QPointF(1,43));check(cursorAValue&&cursorAValue->y()==43&&cursorDeltaLabel->text()=="Δt / ΔY","Switching channels never subtracts unrelated device clocks");plots[1]->setProperty("sourceChannel",originalChannel);cursorAValue.reset();}
   grab().save(directory+"/analysis.png");
-  check(nav[2]->isVisible()&&nav[16]->isVisible()&&!findChild<QPushButton *>("assistantNavigation")&&
-        !findChild<QPushButton *>("icdChatButton"),
-        QString("Device Setup and Preferences remain direct destinations while the Assistant is retired (Device Setup=%1, Preferences=%2)")
-          .arg(nav[2]->isVisible()).arg(nav[16]->isVisible()));
+  check(nav[2]->isVisible()&&recordingNavigation->isVisible()&&nav[16]->isVisible(),
+        "Device Setup, Recording Setup and Preferences remain direct destinations");
+  if(assistantNavigation)
+    check(assistantNavigation->isVisible()==!backend.profile.empty(),"Assistant shortcut follows published mappings");
   navigate(12);settle();check(nav[12]->isChecked()&&!sidebarCollapsed,"Mapping tab retains shared navigation selection and expansion");
   // Exercise the real streaming CSV workflow on a file larger than the old
   // 32 MiB batch limit, while measuring the GUI's event-loop heartbeat.
@@ -86,6 +97,80 @@ bool Window::stableWorkspaceTest(const QString &directory) {
     check(hash(source)==originalHash,"Recorded CSV analysis preserves the source file");grab().save(directory+"/recorded-csv-analysis.png");
     recordedCsv.reset();navigate(7);settle();
   }else check(false,"Saved CSV tools open successfully");
+
+  csvTools();
+  if(auto viewer=findChild<QDialog *>("savedCsvTools")){
+    auto path=viewer->findChild<QLineEdit *>("savedCsvPath");
+    auto preview=viewer->findChild<QPushButton *>("previewCsv");
+    auto table=viewer->findChild<QTableWidget *>("csvPreview");
+    auto status=viewer->findChild<QLabel *>("csvConversionStatus");
+    auto filterColumn=viewer->findChild<QComboBox *>("csvFilterColumn");
+    auto comparison=viewer->findChild<QComboBox *>("csvFilterComparison");
+    auto filterValue=viewer->findChild<QLineEdit *>("csvFilterValue");
+    auto apply=viewer->findChild<QPushButton *>("applyCsvFilter");
+    auto clear=viewer->findChild<QPushButton *>("clearCsvFilter");
+    const auto filtered=temporary.filePath("filter.csv");
+    {QFile fixture(filtered);if(fixture.open(QIODevice::WriteOnly)){
+      fixture.write("run,Status,notes\n");
+      for(int row=1;row<=220;++row){
+        const auto state=row==52?"Reopened":row<109?"Closed":"Open";
+        fixture.write(desktop::csvLine({QString::number(row),state,QString("run,%1").arg(row)}));
+      }
+    }}
+    path->setText(filtered);preview->click();
+    check(wait([&]{return preview->isEnabled();})&&filterColumn->findText("Status")==1,"CSV filter lists the file's column names");
+    filterColumn->setCurrentIndex(1);comparison->setCurrentIndex(1);filterValue->setText("oPeN");apply->click();
+    check(wait([&]{return preview->isEnabled();})&&table->rowCount()==100&&table->verticalHeaderItem(0)->text()=="109"&&
+          table->item(0,2)->text()=="run,109","Equals skips partial matches, finds later source rows and preserves CSV quoting");
+    viewer->grab().save(directory+"/csv-filter.png");
+    for(auto button:viewer->findChildren<QPushButton *>())if(button->text()=="Next 100"){button->click();break;}
+    check(wait([&]{return preview->isEnabled();})&&table->rowCount()==12&&table->verticalHeaderItem(0)->text()=="209",
+          "Filter pagination counts matches and retains original source row numbers");
+    filterValue->setText("missing status");apply->click();
+    check(wait([&]{return preview->isEnabled();})&&table->rowCount()==0&&status->text().contains("No rows match"),"A filter with no matches displays an empty result");
+    clear->click();
+    check(wait([&]{return preview->isEnabled();})&&table->rowCount()==100&&table->verticalHeaderItem(0)->text()=="1","Clear filter restores the first unfiltered page");
+    const auto supplied=qEnvironmentVariable("AEROTRACE_TEST_RECORDED_CSV_DIR");
+    if(!supplied.isEmpty()){
+      const QDir samples(supplied);
+      const auto files=samples.entryList({"*.csv"},QDir::Files);
+      check(!files.isEmpty(),"Recorded CSV fixtures found");
+      for(const auto &name:files){
+        path->setText(samples.filePath(name));
+        preview->click();
+        check(wait([&]{return preview->isEnabled();})&&table->rowCount()>0&&
+              (table->columnCount()==11||table->columnCount()==42)&&
+              !status->text().contains("could not be interpreted")&&!status->text().startsWith("CSV row"),
+              "Viewer opens recorded CSV "+name);
+      }
+    }
+    const auto mixed=temporary.filePath("mixed_INT.csv");
+    auto target=record;
+    target.channel=2;target.bus=1;target.commandWord=0x2440;target.timestampNs=1000000;
+    const auto goodRow=desktop::csvCells(QByteArray::fromStdString(aero::sessionCsvRecord(target)));
+    auto badRow=goodRow;badRow[8]="invalid";
+    {QFile fixture(mixed);if(fixture.open(QIODevice::WriteOnly)){
+      fixture.write(QByteArray::fromStdString(aero::sessionCsvHeader()));
+      fixture.write(desktop::csvLine(badRow));fixture.write(desktop::csvLine(goodRow));
+    }}
+    path->setText(mixed);preview->click();
+    auto map=viewer->findChild<QPushButton *>("mapCsvRoute");
+    check(wait([&]{return preview->isEnabled();})&&table->rowCount()==2&&
+          status->text().contains("1 row(s)")&&table->item(0,8)&&table->item(0,8)->text()=="invalid"&&
+          !map->isEnabled(),"A bad data cell remains visible and cannot seed a mapping");
+    if(table->rowCount()==2){
+      filterColumn->setCurrentIndex(8);comparison->setCurrentIndex(0);filterValue->setText("3F80");apply->click();
+      check(wait([&]{return preview->isEnabled();})&&table->rowCount()==1&&table->verticalHeaderItem(0)->text()=="2"&&map->isEnabled(),
+            "Filtering a recorded CSV keeps the valid original row available for mapping");
+      if(map->isEnabled())map->click();
+      const auto rt=content->findChild<QComboBox *>("manualRt"),sa=content->findChild<QComboBox *>("manualSa"),
+                 ch=content->findChild<QComboBox *>("manualChannel"),bus=content->findChild<QComboBox *>("manualBus");
+      const auto direction=content->findChild<QComboBox *>("manualDirection");
+      check(page==12&&rt&&rt->currentData().toInt()==4&&sa&&sa->currentData().toInt()==2&&
+            ch&&ch->currentIndex()==2&&bus&&bus->currentIndex()==2&&
+            direction&&direction->currentIndex()==1,"CSV mapping prefill uses the decoded RT, subaddress, direction, channel and bus");
+    }
+  }else check(false,"CSV Viewer reopens after plotting a recording");
   QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,nativeDialogs);
   return good;
 }

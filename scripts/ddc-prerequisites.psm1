@@ -37,7 +37,7 @@ function Resolve-DdcManifestFile {
   $check=Get-Item -LiteralPath $path
   while($check -and $check.FullName.TrimEnd('\') -ne $prefix.TrimEnd('\')){
     if(($check.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Prerequisite reparse points are not permitted'}
-    $check=if($check.PSIsContainer){$check.Parent}else{$check.Directory}
+    $check=if($check -is [IO.DirectoryInfo]){$check.Parent}else{$check.Directory}
     if(!$check){break}
   }
   return $path

@@ -135,6 +135,18 @@ bool overlappingManualRoute(const aero::Signal &a, const aero::Signal &b) {
   return a.rt == b.rt && a.sa == b.sa && a.transmit == b.transmit && sameCount && sameChannel && sameBus && !distinctTag;
 }
 
+QString formatManualHexWords(const QString &input, unsigned words, int radix) {
+  std::vector<std::uint16_t> parsed;
+  QString normalized;
+  if (!parseHexWords(input, words, parsed, normalized)) return {};
+  QStringList rendered;
+  for (const auto word : parsed) {
+    const int digits = radix == 2 ? 16 : radix == 16 ? 4 : 1;
+    rendered << QString::number(word, radix).toUpper().rightJustified(digits, '0');
+  }
+  return rendered.join(' ');
+}
+
 ManualMappingResult checkManualMapping(const QJsonObject &command) {
   ManualMappingResult result;
   const auto id = command["id"].toString();
@@ -259,13 +271,10 @@ ManualMappingResult checkManualMapping(const QJsonObject &command) {
         const auto example = exEntry.toObject();
         const auto rawText = example["raw"].toString().trimmed();
         const auto expText = example["expected"].toVariant().toString().trimmed();
-        if (rawText.isEmpty() || expText.isEmpty()) {
-          problem = "Enter both raw hex and expected value, or clear both to skip checking.";
+        if (rawText.isEmpty()) {
+          problem = "Enter raw hex for the expected value.";
           break;
         }
-        bool expectedOk = false;
-        const auto expected = example["expected"].toVariant().toDouble(&expectedOk);
-        if (!expectedOk || !std::isfinite(expected)) { problem = "Enter a finite expected engineering value."; break; }
         std::vector<std::uint16_t> raw;
         QString normalizedKey;
         if (!parseHexWords(rawText, span, raw, normalizedKey)) {
@@ -277,6 +286,14 @@ ManualMappingResult checkManualMapping(const QJsonObject &command) {
         checkedWords.insert(normalizedKey);
         const auto record = aero::previewSignalRecord(signal, raw, channel ? channel : 1, bus < 0 ? 0 : bus);
         const auto decoded = aero::decode(record, signal);
+        if (expText.isEmpty()) {
+          if (!decoded) problem = "The raw words do not decode to a finite engineering value.";
+          else previews << QString("Ready · Preview %1").arg(*decoded, 0, 'g', 17);
+          continue;
+        }
+        bool expectedOk = false;
+        const auto expected = example["expected"].toVariant().toDouble(&expectedOk);
+        if (!expectedOk || !std::isfinite(expected)) { problem = "Enter a finite expected engineering value."; break; }
         const auto difference = decoded ? std::abs(*decoded - expected) : missing;
         const bool passed = std::isfinite(difference) && difference <= allowed;
         previews << QString("%1 · Expected %2 · Actual %3")

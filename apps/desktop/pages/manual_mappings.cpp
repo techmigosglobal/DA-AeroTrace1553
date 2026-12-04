@@ -128,10 +128,12 @@ public:
     badgeLabel = new QLabel("Ready", headerBar);
     badgeLabel->setStyleSheet("background:#e2f3e8;color:#166534;border-radius:10px;padding:2px 10px;font-size:12px;font-weight:600;");
     auto dupBtn = new QPushButton("Duplicate", headerBar);
+    dupBtn->setObjectName("duplicateManualField");
     dupBtn->setProperty("compactAction", true);
     dupBtn->setToolTip("Duplicate this field onto the next word");
     desktop::actionIcon(dupBtn, "copy", false, 14);
     auto delBtn = new QPushButton("Remove", headerBar);
+    delBtn->setObjectName("removeManualField");
     delBtn->setProperty("compactAction", true);
     desktop::actionIcon(delBtn, "cancel", false, 14);
     header->addWidget(toggleButton);
@@ -159,10 +161,10 @@ public:
     setWordCount(wordCount);
     typeCombo = new QComboBox(bodyWidget);
     typeCombo->setObjectName("fieldTypeCombo");
-    typeCombo->addItem("Unsigned", "unsigned");
-    typeCombo->addItem("Signed", "signed");
-    typeCombo->addItem("Float32", "float32");
-    typeCombo->addItem("Float64", "float64");
+    typeCombo->addItem("Unsigned integer", "unsigned");
+    typeCombo->addItem("Signed integer", "signed");
+    typeCombo->addItem("IEEE 754 Float32", "float32");
+    typeCombo->addItem("IEEE 754 Float64", "float64");
     typeCombo->addItem("BCD", "bcd");
     typeCombo->setCurrentIndex(qMax(0, typeCombo->findData(data["type"].toString("unsigned"))));
     unitEdit = new QLineEdit(data["unit"].toString(), bodyWidget);
@@ -216,7 +218,7 @@ public:
     row2->addWidget(fieldCaption("Offset", bodyWidget), 0, 1);
     row2->addWidget(fieldCaption("Bit length", bodyWidget), 0, 2);
     row2->addWidget(fieldCaption("Bit offset (b0)", bodyWidget), 0, 3);
-    row2->addWidget(fieldCaption("Byte order", bodyWidget), 0, 4);
+    row2->addWidget(fieldCaption("Word order", bodyWidget), 0, 4);
     row2->addWidget(scaleEdit, 1, 0);
     row2->addWidget(offsetEdit, 1, 1);
     row2->addWidget(widthCombo, 1, 2);
@@ -293,6 +295,30 @@ public:
     row3->setColumnStretch(1, 2);
     row3->setColumnStretch(2, 1);
     checkLayout->addLayout(row3);
+    auto *rawDisplay = new QComboBox(checkBox);
+    rawDisplay->setAccessibleName("Raw word display format");
+    rawDisplay->addItem("Hex", 16);
+    rawDisplay->addItem("Decimal", 10);
+    rawDisplay->addItem("Binary", 2);
+    auto *rawPreview = new QLabel(checkBox);
+    rawPreview->setAccessibleName("Raw words preview");
+    rawPreview->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    rawPreview->setWordWrap(true);
+    auto *rawRow = new QHBoxLayout;
+    rawRow->addWidget(rawDisplay);
+    rawRow->addWidget(rawPreview, 1);
+    checkLayout->addLayout(rawRow);
+    const auto renderRaw = [this, rawDisplay, rawPreview] {
+      const auto bits = widthCombo->currentData().toInt();
+      const auto span = (lsbCombo->currentData().toInt() + bits + 15) / 16;
+      const auto formatted = desktop::formatManualHexWords(rawEdit->text(), unsigned(span), rawDisplay->currentData().toInt());
+      rawPreview->setText(QString("%1 word(s) · %2").arg(span).arg(formatted.isEmpty() ? "—" : formatted));
+    };
+    connect(rawEdit, &QLineEdit::textChanged, this, renderRaw);
+    connect(rawDisplay, &QComboBox::currentIndexChanged, this, renderRaw);
+    connect(typeCombo, &QComboBox::currentIndexChanged, this, renderRaw);
+    connect(widthCombo, &QComboBox::currentIndexChanged, this, renderRaw);
+    connect(lsbCombo, &QComboBox::currentIndexChanged, this, renderRaw);
 
     checkDetail = new QLabel(checkBox);
     checkDetail->setWordWrap(true);
@@ -302,6 +328,7 @@ public:
 
     root->addWidget(bodyWidget);
     updateModeVisibility();
+    renderRaw();
 
     connect(toggleButton, &QToolButton::clicked, this, [this] { setExpanded(!expanded); });
     connect(dupBtn, &QPushButton::clicked, this, [this] { if (onDuplicate) onDuplicate(); });
@@ -451,14 +478,19 @@ class CommandEditor final : public QWidget {
   }
 
   void rebuildCards(int expandIndex = -1) {
+    QHash<QString, bool> expandedById;
+    for (const auto card : cards)
+      expandedById.insert(card->collect().value("id").toString(), card->isExpanded());
     qDeleteAll(cards);
     cards.clear();
     const auto rows = definition["fields"].toArray();
     const int wc = qBound(1, definition["count"].toInt(32), 32);
     for (int i = 0; i < rows.size(); ++i) {
-      const bool startOpen = expandIndex == i || (expandIndex == -2) || rows.size() <= 4;
+      const auto field = rows[i].toObject();
+      const bool startOpen = expandIndex == i ||
+        expandedById.value(field.value("id").toString(), expandIndex == -1 && rows.size() <= 4);
       auto card = new FieldCard(
-        rows[i].toObject(), wc, startOpen,
+        field, wc, startOpen,
         [this] { syncFieldsFromCards(); },
         [this, i] { duplicateFieldAt(i); },
         [this, i] { removeFieldAt(i); },
@@ -1195,7 +1227,11 @@ QWidget *Window::buildManualMappingsWidget(QWidget *parent, bool embedded) {
     int matchIdx = -1;
     for (int i = 0; i < commands->size(); ++i) {
       const auto cmd = commands->at(i).toObject();
-      if (cmd["rt"].toInt(-1) == route.rt && cmd["sa"].toInt(-1) == route.sa && cmd["tx"].toBool() == route.tx) {
+      if (cmd["rt"].toInt(-1) == route.rt && cmd["sa"].toInt(-1) == route.sa &&
+          cmd["tx"].toBool() == route.tx && cmd["count"].toInt(32) == route.wordCount &&
+          cmd["channel"].toInt() == route.channel && cmd["bus"].toInt(-1) == route.bus &&
+          cmd["match_word"].toInt(-1) < 0 &&
+          (route.subsystem.isEmpty() || cmd["subsystem"].toString() == route.subsystem)) {
         matchIdx = i;
         break;
       }

@@ -257,6 +257,13 @@ public:
 #endif
     updateStatistics();update();
   }
+  void setBinarySteps(bool enabled) {
+#ifdef AEROTRACE_QWT
+    if(curve)curve->setStyle(enabled?QwtPlotCurve::Steps:QwtPlotCurve::Lines);
+#else
+    Q_UNUSED(enabled);
+#endif
+  }
   void paintEvent(QPaintEvent *) override {
 #ifdef AEROTRACE_QWT
     if(graph) return;

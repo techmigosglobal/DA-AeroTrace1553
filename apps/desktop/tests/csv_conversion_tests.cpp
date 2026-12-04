@@ -83,6 +83,25 @@ int main(int argc,char **argv) {
     query.first=2000000;CHECK(desktop::readRecordedCsv(query,stop).series[1].statistics.count==2);
     stop=true;CHECK(desktop::readRecordedCsv(query,stop).cancelled);
   }
+  {
+    const auto recording=temporary.filePath("dual.atd");
+    aero::Recorder writer;
+    CHECK(writer.open(std::filesystem::path(recording.toStdWString())));
+    auto sample=r;sample.channel=1;sample.bus=0;sample.validity=5;sample.commandWord=0x2440;sample.statusWord=0x2000;
+    sample.words.assign(32,0);sample.words[0]=0x3f80;sample.timestampNs=1000000;
+    CHECK(writer.append(sample));
+    sample.channel=2;sample.timestampNs=2000000;
+    CHECK(writer.append(sample));
+    CHECK(writer.close());
+    aero::Signal signal;signal.id="ATD float";signal.rt=4;signal.sa=2;signal.transmit=true;
+    signal.width=32;signal.numericType="float32";signal.scale=1;
+    desktop::RecordedCsvRequest query;query.path=recording;query.channel=2;query.route=aero::command(0x2440);
+    query.traces={{"Engineering",-1,signal}};
+    std::atomic_bool stop{false};
+    const auto plot=desktop::readRecordedCsv(query,stop);
+    CHECK(plot.error.isEmpty()&&plot.series[0].statistics.count==1&&plot.series[0].statistics.mean==1.);
+    CHECK(plot.series[0].points[0].row==2);
+  }
   {const auto path=temporary.filePath("narrow.csv");QFile file(path);CHECK(file.open(QIODevice::WriteOnly));file.write(QByteArray::fromStdString(aero::sessionCsvHeader()));
     auto sample=r;sample.commandWord=0x2440;sample.words.assign(32,0);
     for(unsigned i=0;i<10000;++i){sample.timestampNs=1000000ull*i;sample.words[0]=i;file.write(QByteArray::fromStdString(aero::sessionCsvRecord(sample)));}file.close();

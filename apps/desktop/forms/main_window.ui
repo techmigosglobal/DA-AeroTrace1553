@@ -285,7 +285,7 @@ Capture &amp; ICD</string></property>
        </property>
        <item>
         <widget class="QFrame" name="header">
-         <layout class="QHBoxLayout" name="headerLayout" stretch="1,0,0,0">
+         <layout class="QHBoxLayout" name="headerLayout" stretch="1,0,0,0,0">
           <property name="leftMargin">
            <number>16</number>
           </property>
@@ -308,7 +308,7 @@ Capture &amp; ICD</string></property>
             <item>
              <layout class="QVBoxLayout" name="headerText">
               <property name="spacing"><number>2</number></property>
-              <item><widget class="QLabel" name="headerTitle"><property name="text"><string>Live Bus Monitor</string></property></widget></item>
+              <item><widget class="QLabel" name="headerTitle"><property name="text"><string>Live Bus Monitor</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
               <item><widget class="QLabel" name="headerSubtitle"><property name="wordWrap"><bool>true</bool></property></widget></item>
              </layout>
             </item>
@@ -332,6 +332,13 @@ Capture &amp; ICD</string></property>
            <widget class="QPushButton" name="globalCaptureButton">
             <property name="text">
              <string>Connect</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="globalDisconnectButton">
+            <property name="text">
+             <string>Disconnect</string>
             </property>
            </widget>
           </item>

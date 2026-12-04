@@ -13,11 +13,18 @@
 #ifndef CompleteBundle
   #define CompleteBundle 0
 #endif
+#ifndef DocIntelExtension
+  #define DocIntelExtension 0
+#endif
 #if CompleteBundle
   #if !FileExists(PackageRoot + "\complete-bundle-approved.json")
     #error Complete bundle requires actual redistribution and physical qualification receipts. Run package.ps1 -BundleMode complete.
   #endif
 #endif
+#ifndef CompressionLevel
+  #define CompressionLevel "fast"
+#endif
+
 [Setup]
 AppId=AeroTrace1553_Desktop
 AppName=AeroTrace 1553
@@ -32,7 +39,7 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.17763
 OutputDir={#OutputRoot}
 OutputBaseFilename={#OutputBaseFilename}
-Compression=lzma2/fast
+Compression=lzma2/{#CompressionLevel}
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 SetupIconFile={#PackageRoot}\aerotrace.ico
@@ -49,6 +56,8 @@ RestartApplications=no
 SetupLogging=yes
 #if CompleteBundle
 VersionInfoDescription=AeroTrace 1553 complete offline installer
+#elif DocIntelExtension
+VersionInfoDescription=AeroTrace 1553 review installer with AeroTrace Assistant support
 #else
 VersionInfoDescription=AeroTrace 1553 review installer - hardware qualification pending
 #endif
@@ -62,7 +71,7 @@ InfoAfterFile={#PackageRoot}\Install-Notes.txt
 [Files]
 Source: "remove-previous-aerotrace.ps1"; Flags: dontcopy
 Source: "Bench-Use-Notice.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#PackageRoot}\*"; DestDir: "{app}"; Excludes: "preferences.ini,Sessions\*,Diagnostics\*,test-results\*,__pycache__\*,complete-bundle-approved.json"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PackageRoot}\*"; DestDir: "{app}"; Excludes: "preferences.ini,Sessions\*,Diagnostics\*,test-results\*,__pycache__\*,complete-bundle-approved.json,*.ragpack"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\AeroTrace 1553"; Filename: "{app}\AeroTrace1553.exe"; WorkingDir: "{app}"; IconFilename: "{app}\aerotrace.ico"
@@ -93,6 +102,7 @@ var
   PreviousVersion: String;
   PreviousRegistered, AmbiguousRegistration, PerUserRegistration: Boolean;
   PreviousRemoved: Boolean;
+  ResetPage: TInputOptionWizardPage;
   UpgradeMessage: String;
   StageLabels: array[0..4] of TNewStaticText;
   StageNames: array[0..4] of String;
@@ -105,7 +115,9 @@ var
   SignalTimer: UINT_PTR;
   SignalImage: TBitmapImage;
   SignalPhase: Integer;
-  SignalClosing: Boolean;
+  SignalVisible: Boolean;
+  SignalMotion: Boolean;
+  SignalStage, InstallPercent: Integer;
 
 function SetTimer(hWnd: HWND; nIDEvent: UINT_PTR; uElapse: UINT; lpTimerFunc: UINT_PTR): UINT_PTR;
   external 'SetTimer@user32.dll stdcall';
@@ -124,63 +136,86 @@ end;
 
 procedure DrawSignal();
 var
-  X, Y, W, H, Pulse: Integer;
+  W, H, Center, Step, X, I, Marker, Radius: Integer;
 begin
-  if SignalClosing or (SignalImage = nil) then exit;
+  if not SignalVisible or (SignalImage = nil) then exit;
   W := SignalImage.Width;
   H := SignalImage.Height;
-  SignalImage.Bitmap.Width := W;
-  SignalImage.Bitmap.Height := H;
-  SignalImage.Bitmap.Canvas.Brush.Color := WizardForm.Color;
-  SignalImage.Bitmap.Canvas.Pen.Color := WizardForm.Color;
+  if (W < 16) or (H < 8) then exit;
+  if SignalImage.Bitmap.Width <> W then SignalImage.Bitmap.Width := W;
+  if SignalImage.Bitmap.Height <> H then SignalImage.Bitmap.Height := H;
+  Center := H div 2;
+  Step := W div 12;
+  SignalImage.Bitmap.Canvas.Brush.Color := clWindow;
+  SignalImage.Bitmap.Canvas.Pen.Color := clWindow;
   SignalImage.Bitmap.Canvas.Rectangle(0, 0, W, H);
   SignalImage.Bitmap.Canvas.Pen.Color := $00897648;
   SignalImage.Bitmap.Canvas.Pen.Width := ScaleX(2);
-  Y := H div 2;
-  SignalImage.Bitmap.Canvas.MoveTo(0, Y);
-  for X := 0 to W do begin
-    Pulse := (X div ScaleX(7)) mod 8;
-    if (Pulse = 3) or (Pulse = 4) then
-      SignalImage.Bitmap.Canvas.LineTo(X, Y - ScaleY(5))
-    else SignalImage.Bitmap.Canvas.LineTo(X, Y);
+  SignalImage.Bitmap.Canvas.MoveTo(0, Center);
+  for I := 1 to 12 do begin
+    X := I * Step;
+    case I mod 6 of
+      2: SignalImage.Bitmap.Canvas.LineTo(X, Center - ScaleY(4));
+      3: SignalImage.Bitmap.Canvas.LineTo(X, Center + ScaleY(4));
+    else
+      SignalImage.Bitmap.Canvas.LineTo(X, Center);
+    end;
   end;
-  X := SignalPhase mod (W - ScaleX(6));
-  SignalImage.Bitmap.Canvas.Brush.Color := $004D6228;
-  SignalImage.Bitmap.Canvas.Ellipse(X, Y + ScaleY(4), X + ScaleX(5), Y + ScaleY(9));
+  SignalImage.Bitmap.Canvas.LineTo(W, Center);
+  Radius := ScaleX(3);
+  Marker := Radius + ((W - 2 * Radius) * InstallPercent) div 100;
+  if SignalTimer <> 0 then
+    Marker := Radius + SignalPhase;
+  SignalImage.Bitmap.Canvas.Pen.Color := $00547724;
+  SignalImage.Bitmap.Canvas.Brush.Color := $00547724;
+  SignalImage.Bitmap.Canvas.Ellipse(Marker - Radius, Center-Radius, Marker+Radius, Center+Radius);
   SignalImage.Invalidate;
+end;
+
+function SetupMotionEnabled(): Boolean;
+var
+  Motion: LongWord;
+begin
+  Motion := 0;
+  Result := (not WizardSilent) and SystemParametersInfo($1042, 0, Motion, 0) and (Motion <> 0);
 end;
 
 procedure SignalTimerProc(Arg1: HWND; Arg2: UINT; Arg3: UINT_PTR; Arg4: DWORD);
 var
-  Motion: LongWord;
+  Span: Integer;
 begin
-  if SignalClosing or WizardSilent then begin StopSignalAnimation(); exit; end;
-  Motion := 0;
-  if not SystemParametersInfo($1042, 0, Motion, 0) or (Motion = 0) then begin
-    StopSignalAnimation(); SignalPhase := 0; DrawSignal(); exit;
-  end;
-  SignalPhase := SignalPhase + ScaleX(4);
+  if (SignalTimer = 0) or (Arg3 <> SignalTimer) then exit;
+  Span := SignalImage.Width - 2 * ScaleX(3);
+  if Span <= 0 then exit;
+  SignalPhase := (SignalPhase + ScaleX(3)) mod Span;
+  DrawSignal();
+end;
+
+procedure UpdateSignalAnimation();
+begin
+  if SignalVisible and SignalMotion and ((SignalStage = 2) or (SignalStage = 3)) then begin
+    if SignalTimer = 0 then begin
+      SignalPhase := 0;
+      SignalTimer := SetTimer(0, 0, 32, CreateCallback(@SignalTimerProc));
+    end;
+  end else StopSignalAnimation();
   DrawSignal();
 end;
 
 procedure InitializeSignalAnimation();
-var
-  Motion: LongWord;
 begin
   if WizardSilent then exit;
+  SignalMotion := SetupMotionEnabled();
   SignalImage := TBitmapImage.Create(WizardForm);
-  SignalImage.Parent := WizardForm;
-  SignalImage.SetBounds(ScaleX(14), WizardForm.ClientHeight - ScaleY(39), ScaleX(138), ScaleY(22));
-  SignalPhase := 0;
-  DrawSignal();
-  Motion := 0;
-  if SystemParametersInfo($1042, 0, Motion, 0) and (Motion <> 0) then
-    SignalTimer := SetTimer(0, 0, 80, CreateCallback(@SignalTimerProc));
+  SignalImage.Parent := WizardForm.InstallingPage;
+  SignalImage.SetBounds(ProgressText.Left + ProgressText.Width - ScaleX(102), ProgressText.Top,
+    ScaleX(102), ScaleY(22));
+  ProgressText.Width := ProgressText.Width - ScaleX(112);
 end;
 
 procedure DeinitializeSetup();
 begin
-  SignalClosing := True;
+  SignalVisible := False;
   StopSignalAnimation();
 end;
 
@@ -235,6 +270,9 @@ begin
   else
     Result := Result + 'Install AeroTrace {#AppVersion}' + NewLine;
   Result := Result + NewLine + 'Recordings, imported ICDs and profiles remain in their existing locations.';
+#if DocIntelExtension
+  Result := Result + NewLine + NewLine + 'Install the separate AeroTrace Assistant .ragpack from Help & Diagnostics after setup.';
+#endif
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -323,10 +361,13 @@ begin
     Prefix := '     ';
     if I < Current then Prefix := 'Done · '
     else if I = Current then Prefix := 'Now · ';
+    if (I = 1) and not PreviousRegistered and (I < Current) then Prefix := 'Skip - ';
     StageLabels[I].Caption := Prefix + StageNames[I];
     StageLabels[I].Font.Style := [];
     if I = Current then StageLabels[I].Font.Style := [fsBold];
   end;
+  SignalStage := Current;
+  UpdateSignalAnimation();
 end;
 
 procedure ToggleDetails(Sender: TObject);
@@ -340,19 +381,23 @@ procedure InitializeWizard();
 var
   I, StageTop: Integer;
 begin
-  InitializeSignalAnimation();
+  ResetPage := CreateInputOptionPage(wpSelectDir, 'AeroTrace configuration', 'Choose whether to reset your setup',
+    'Generated caches are cleared during upgrade. The optional reset backs up the profile, drafts, and preferences in Documents\AeroSpace\Profile Backups.', False, False);
+  ResetPage.Add('Back up and reset mappings, drafts, and preferences');
   ProgressText := TNewStaticText.Create(WizardForm);
   ProgressText.Parent := WizardForm.InstallingPage;
   ProgressText.SetBounds(WizardForm.ProgressGauge.Left, WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(10), WizardForm.ProgressGauge.Width, ScaleY(24));
-  ProgressText.Caption := 'Installing application files (0%)';
+  ProgressText.AutoSize := False;
+  ProgressText.Caption := 'Preparing installation';
+  InitializeSignalAnimation();
   DetailsButton := TNewButton.Create(WizardForm);
   DetailsButton.Parent := WizardForm.InstallingPage;
   StageNames[0] := 'Prepare';
   if PreviousRegistered then StageNames[1] := 'Remove previous version'
-  else StageNames[1] := 'Previous version · fresh install';
+  else StageNames[1] := 'Remove previous version (fresh install)';
   StageNames[2] := 'Install';
   StageNames[3] := 'Verify DDC prerequisites';
-  StageNames[4] := 'Ready';
+  StageNames[4] := 'Finish';
   StageTop := ProgressText.Top + ScaleY(24);
   for I := 0 to 4 do begin
     StageLabels[I] := TNewStaticText.Create(WizardForm);
@@ -378,12 +423,58 @@ begin
   if PreviousInstallDir <> '' then WizardForm.DirEdit.Text := PreviousInstallDir;
 end;
 
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = ResetPage.ID) and (not PreviousRegistered or WizardSilent);
+end;
+
+procedure CleanupLocalData(Mode: String; ResetConfig: Boolean);
+var
+  Parameters: String;
+  Code: Integer;
+  Started: Boolean;
+begin
+  Parameters := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\scripts\cleanup-local-data.ps1') + '" -Mode ' + Mode;
+  if ResetConfig then Parameters := Parameters + ' -ResetConfig';
+  if Mode = 'Uninstall' then
+    Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Parameters,
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
+  else
+    Started := ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Parameters,
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Started or (Code <> 0) then begin
+    Log('AeroTrace local data cleanup did not finish.');
+    if (Mode = 'Upgrade') and not WizardSilent then
+      MsgBox('AeroTrace installed. Local data cleanup did not finish. Review the setup log.', mbInformation, MB_OK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  I: Integer;
+  ResetConfig: Boolean;
+begin
+  if CurUninstallStep <> usUninstall then exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/NOCLEANLOCALDATA') = 0 then exit;
+  ResetConfig := False;
+  if not UninstallSilent then
+    ResetConfig := MsgBox('Back up and remove AeroTrace mappings, drafts, and preferences for this Windows user?',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  CleanupLocalData('Uninstall', ResetConfig);
+end;
+
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 var
   FileStatus: String;
 begin
-  if MaxProgress > 0 then
-    ProgressText.Caption := 'Installing application files (' + IntToStr((Int64(CurProgress) * 100) div MaxProgress) + '%)';
+  if (SignalStage = 2) and (MaxProgress > 0) and
+     (InstallPercent <> (Int64(CurProgress) * 100) div MaxProgress) then begin
+    InstallPercent := (Int64(CurProgress) * 100) div MaxProgress;
+    ProgressText.Caption := 'Installing application files (' + IntToStr(InstallPercent) + '%)';
+    DrawSignal();
+  end;
   FileStatus := WizardForm.StatusLabel.Caption + ' ' + WizardForm.FilenameLabel.Caption;
   if FileStatus <> LastFileStatus then begin
     LastFileStatus := FileStatus;
@@ -397,11 +488,16 @@ var
   ResultCode: Integer;
   Parameters: String;
 begin
-  if CurStep = ssInstall then ShowStage(2);
+  if CurStep = ssInstall then begin
+    ProgressText.Caption := 'Installing application files (0%)';
+    ShowStage(2);
+  end;
   if CurStep = ssPostInstall then begin
+    if PreviousRegistered then CleanupLocalData('Upgrade', ResetPage.Values[0] and not WizardSilent);
+    InstallPercent := 100;
     Log('AeroTrace stage: verify DDC prerequisites');
     ShowStage(3);
-    ProgressText.Caption := 'Checking DDC prerequisites…';
+    ProgressText.Caption := 'Files installed. Checking DDC prerequisites…';
     DetailsMemo.Lines.Add('Application files installed. Checking DDC prerequisites.');
     WizardForm.Update;
     Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\ddc-prerequisites.ps1') + '"';
@@ -436,6 +532,13 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  SignalVisible := (CurPageID = wpInstalling) and not WizardSilent;
+  UpdateSignalAnimation();
   if (CurPageID = wpFinished) and (PrerequisiteOutcome <> '') then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + PrerequisiteOutcome;
+#if DocIntelExtension
+  if CurPageID = wpFinished then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'To add AeroTrace Assistant, open Help && Diagnostics in AeroTrace and load the separate .ragpack.';
+#endif
 end;

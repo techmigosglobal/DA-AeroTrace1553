@@ -1,13 +1,11 @@
-AeroTrace 1553 0.7.0 | Bench-use terms and privacy notice
+AeroTrace 1553 0.8.0 | Bench-use terms and privacy notice
 
-Use this build for controlled evaluation and bench testing. Physical DDC acceptance is pending. Confirm the Windows driver, hardware configuration, ICD mappings and engineering results before relying on them. Use ICDs and recordings you are authorized to handle.
+Use this build for controlled evaluation and bench testing. Physical DDC acceptance is pending. Confirm the Windows driver, hardware configuration, ICD mappings, and engineering results before relying on them.
 
-AeroTrace saves recordings and exports to the configured folders. It stores imported PDFs, their local search index, profiles, preferences and application logs in the Windows user data area. Logs and diagnostic bundles can contain local paths, document questions, capture metadata and device details. Review them before sharing.
+AeroTrace saves recordings and exports to the configured folders. Preferences, mapping profiles, and application logs are stored in Windows user data. Logs and diagnostic bundles can contain local paths, capture metadata, and device details. Review them before sharing.
 
-ICD processing and the offline PDF Assistant run locally. The Assistant uses PDF tables and text to answer questions with source-page citations. Conversations and citations are stored locally. Manual conversion rules are validated and published in the mapping editor. Review setup inspects local DDC prerequisites.
+Manual conversion rules are validated and published in the mapping editor. Review setup inspects local DDC prerequisites.
 
-An upgrade removes the previous registered AeroTrace application before installing the new one. Stop and save any recording and exit the application first.
-
-Uninstall removes the application and its private runtimes. It retains recordings, exports, profiles, imported PDFs and diagnostic data. Manage that data in its configured locations.
+An upgrade replaces the existing registered AeroTrace application. Stop and save any recording and exit AeroTrace first. Uninstall retains recordings, exports, profiles, legacy document history, and diagnostic data.
 
 Select I accept to continue with installation.

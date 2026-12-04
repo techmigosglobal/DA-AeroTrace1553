@@ -36,9 +36,86 @@ bool Window::sessionWorkflowTest(const QString &directory) {
   unlocked=true;automaticHeld=true;backend.captureConfig.hardware=false;backend.captureConfig.simulatorRate=1000;
   backend.profile.clear();backend.captureConfig.hardware=true;discoveryRunning=true;const auto beforeScanCapture=currentFile;startCapture();check(!connecting&&currentFile==beforeScanCapture,"Hardware connection waits for discovery to finish");discoveryRunning=false;backend.captureConfig.hardware=false;
   startCapture();navigate(4);settle(600);
-  check(backend.acquisition.active()&&QFileInfo(currentFile).absolutePath()==QDir(output).absolutePath()&&
+  check(backend.acquisition.active()&&QFileInfo(currentFile).absolutePath().startsWith(desktop::recordingArchive()+"/")&&
         !content->findChild<QWidget *>("recordingSetup"),
-        "Raw recording opens in the selected output folder and the live monitor keeps setup controls out of the canvas");
+        "Raw recording opens in the app-data archive and the live monitor keeps setup controls out of the canvas");
+  const auto previewPath=directory+"/concurrent-viewer.csv";
+  QFile previewFixture(previewPath);
+  if(previewFixture.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+    previewFixture.write("Name,Value\nExternal,42\nInternal,31\n");
+    previewFixture.close();
+  }
+  const auto largePath=directory+"/large-viewer.csv";
+  QFile large(largePath);
+  if(large.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+    large.write("Name,Value\n");
+    const auto batch=QByteArray("External,42\n").repeated(5000);
+    for(int i=0;i<40;++i)large.write(batch);
+    large.write("Internal,31\n");
+    large.close();
+  }
+  const auto malformedPath=directory+"/malformed-viewer.csv";
+  QFile malformed(malformedPath);
+  if(malformed.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+    malformed.write("Name,Value\n\"unterminated,42\n");
+    malformed.close();
+  }
+  const auto beforeViewer=backend.acquisition.metrics(false).recorded;
+  for(int visit=0;visit<4;++visit) {
+    navigate(visit%2?6:4);
+    csvNavigation->click();
+    auto input=content->findChild<QLineEdit *>("savedCsvPath");
+    auto preview=content->findChild<QPushButton *>("previewCsv");
+    check(input&&preview&&page==desktop::csvViewerPage&&csvNavigation->isChecked(),"Sidebar opens the CSV Viewer during capture");
+    check(!monitor&& !monitorWorkspace&& !paneViews[0]&& !paneViews[1]&&engineeringLabels.isEmpty(),
+          "Navigation clears observers belonging to the previous live page");
+    if(input&&preview){input->setText(previewPath);preview->click();}
+    settle(150);
+    auto table=content->findChild<QTableWidget *>("csvPreview");
+    check(table&&table->rowCount()>=2,"CSV preview completes during capture");
+    if(visit==1&&input&&preview) {
+      input->setText(largePath);
+      preview->click();wait();
+      auto filter=content->findChild<QLineEdit *>("csvFilterValue");
+      auto apply=content->findChild<QPushButton *>("applyCsvFilter");
+      if(filter&&apply){filter->setText("Internal");apply->click();wait();}
+      check(filter&&apply&&table&&table->rowCount()==1,
+            "Column filter finds a matching row beyond the first 200,000 rows during capture");
+    }
+    if(visit==2&&input&&preview) {
+      input->setText(malformedPath);
+      preview->click();wait();
+      check(backend.acquisition.active(),"Malformed CSV handling leaves the recording active");
+    }
+    if(visit==3&&input&&preview) {
+      input->setText(largePath);
+      preview->click();
+      QPointer<QWidget> retired=content;
+      navigate(4);
+      QCoreApplication::sendPostedEvents(retired.data(),QEvent::DeferredDelete);
+      settle(40);
+      check(retired.isNull()&&backend.acquisition.active(),
+            "Leaving CSV Viewer during a preview retires its widgets while capture continues");
+    }
+  }
+  check(backend.acquisition.active()&&backend.acquisition.metrics(false).recorded>beforeViewer,
+        "Capture keeps receiving records during repeated CSV previews");
+  navigate(4);
+  settle(150);
+  recordingNavigation->click();
+  auto runNumber=content->findChild<QLineEdit *>("runNumber");
+  auto recordingFolder=content->findChild<QLineEdit *>("csvFolderEdit");
+  check(page==desktop::recordingSetupPage&&recordingNavigation->isChecked()&&runNumber&&runNumber->text()=="0001"&&
+        recordingFolder&&!recordingFolder->isEnabled(),"Recording Setup shows the locked number and folder of the active run");
+  auto sidebarLayout=findChild<QVBoxLayout *>("navigationLayout");
+  check(sidebarLayout&&sidebarLayout->indexOf(recordingNavigation)==sidebarLayout->indexOf(nav[2])+1,
+        "Recording Setup sits directly below Device Setup");
+  resize(900,540);settle(150);
+  check(headerTitle->fontMetrics().horizontalAdvance(headerTitle->text())<=headerTitle->contentsRect().width(),
+        "Recording Setup title fits alongside the shared capture actions at minimum width");
+  grab().save(directory+"/recording-setup-minimum.png");
+  navigate(4);
+  settle(50);
   check(nav[10]->isVisible()&&(!nav[11]||!nav[11]->isVisible()),"Sessions is accessible as a top-level destination");
   backend.captureConfig.hardware=true;rescanDdc();for(int i=0;i<150&&discoveryRunning;++i)settle(100);check(!discoveryRunning&&hardwareDiscovery.value("runtime_probe_blocked").toBool(),"Windows inventory refresh does not probe the SDK during capture");backend.captureConfig.hardware=false;
   check(monitorWorkspace&&paneViews[0]&&paneViews[1]&&paneModels[0].rowCount()>0&&paneModels[1].rowCount()>0,"Movable workspace displays both channels");
@@ -46,7 +123,7 @@ bool Window::sessionWorkflowTest(const QString &directory) {
   channelWindows[0]->move(15,25);channelWindows[0]->resize(460,280);persistMonitorWorkspace();check(settings.value("monitorWindow0").toRect().topLeft()==QPoint(15,25),"Child window geometry persists");
   const auto other=paneModels[1].rowCount();auto bus=content->findChild<QComboBox *>("pane0BusFilter");bus->setCurrentIndex(2);
   check(paneModels[1].rowCount()==other&&std::all_of(paneModels[0].visible.begin(),paneModels[0].visible.end(),[&](int i){return paneModels[0].rows()[i].channel==1&&paneModels[0].rows()[i].bus==1;}),"Pane filters are independent");
-  paneViews[1]->selectRow(0);const auto selected=selectedMonitorRecord();const auto selectedId=selected?selected->id:0;
+  paneViews[1]->selectRow(paneModels[1].rowCount()-1);const auto selected=selectedMonitorRecord();const auto selectedId=selected?selected->id:0;
   check(selected&&selected->channel==2,"Selection resolves the Internal record");settle(150);
   check(selectedMonitorRecord()&&selectedMonitorRecord()->id==selectedId,"Incoming batches preserve active pane selection");
   if(const auto r=selectedMonitorRecord())openRecordDetailsDialog(*r);auto dlg=findChild<QDialog *>("recordDetailsDialog");check(dlg&&backend.selected.id==selectedId,"Details opens the selected pane record");if(dlg)dlg->close();navigate(4);
@@ -60,19 +137,30 @@ bool Window::sessionWorkflowTest(const QString &directory) {
   QHash<quint64,QStringList> liveSnapshot;
   for(const auto &r:model.records)liveSnapshot.insert(r.id,{stamp(r.timestampNs),QString::number(r.channel),r.bus?"B":"A",hexword(r.commandWord),hexword(r.statusWord),words(r),QString::number(aero::command(r.commandWord).rt),QString::number(aero::command(r.commandWord).sa),aero::command(r.commandWord).transmit?"RT→BC":"BC→RT"});
   settings.setValue("exportFolder",output);settings.setValue("nextRunName","run1");
-  stopAndSave();stopAndSave();check(savingSession,"Duplicate Stop & save is guarded");wait();
+  csvNavigation->click();
+  auto input=content->findChild<QLineEdit *>("savedCsvPath");
+  auto preview=content->findChild<QPushButton *>("previewCsv");
+  if(input&&preview){input->setText(previewPath);preview->click();}
+  check(globalStopSave->isVisible()&&globalStopSave->isEnabled(),"Stop & Save is available from CSV Viewer");
+  globalStopSave->click();stopAndSave();check(savingSession,"Duplicate Stop & save is guarded");wait();
+  check(desktop::nextRunNumber(output)==2&&desktop::nextRunNumber(output+"-other")==1,
+        "Only the completed run's folder advances, while a new folder starts at 0001");
   const auto metrics=backend.acquisition.metrics();check(!savingSession&&!backend.acquisition.active()&&sessionSaveState=="Complete","Stop & save finishes asynchronously");
   QFile manifest(currentFile+".export.json");QJsonObject metadata;if(manifest.open(QIODevice::ReadOnly))metadata=QJsonDocument::fromJson(manifest.readAll()).object();manifest.close();
   check(metadata.value("integrity").toString()=="validated"&&metadata.value("capture_error").toString().isEmpty(),"Healthy Windows CRLF status is classified as complete");
   check(metadata.value("internal_records").toString().toULongLong()+metadata.value("external_records").toString().toULongLong()==metrics.recorded&&metrics.recorded>0,"Both CSV totals equal finalized recording, regardless of display filters");
   int matched=0;bool same=true;
   const auto saved=aero::read(std::filesystem::path(currentFile.toStdWString()));
-  for(unsigned ch=1;ch<=2;++ch){QFile csv(output+"/run1"+(ch==1?"_EXT.csv":"_INT.csv"));same&=csv.open(QIODevice::ReadOnly);same&=QString::fromUtf8(csv.readLine()).trimmed()==QString::fromStdString(aero::sessionCsvHeader()).trimmed();std::optional<std::uint64_t> previous;
+  for(unsigned ch=1;ch<=2;++ch){QFile csv(output+"/run1_0001"+(ch==1?"_EXT.csv":"_INT.csv"));same&=csv.open(QIODevice::ReadOnly);same&=QString::fromUtf8(csv.readLine()).trimmed()==QString::fromStdString(aero::sessionCsvHeader()).trimmed();std::optional<std::uint64_t> previous;
     for(const auto &r:saved.records)if(r.channel==ch){same&=QString::fromUtf8(csv.readLine()).trimmed()==QString::fromStdString(aero::sessionCsvRecord(r,previous)).trimmed();previous=r.timestampNs;++matched;}same&=csv.atEnd();}
   check(same&&matched==int(metrics.recorded)&&matched>0,"Every finalized record matches the selected channel CSV with independent time deltas");
   resize(1500,940);settle(50);settings.setValue("monitorLayout","tabs");navigate(4);check(!monitorWorkspace->isVisible()&&deviceTabs->isVisible(),"Settings selects the tab layout");
   grab().save(directory+"/tabs.png");
-  check(QFileInfo(currentFile).exists()&&QFileInfo(currentFile+".status.txt").exists()&&QDir(output).entryList({"*.csv"},QDir::Files).size()==2,"Output contains raw ATD, capture integrity report, and exactly two CSVs");
+  check(QFileInfo(currentFile).exists()&&QFileInfo(currentFile+".status.txt").exists()&&
+        QDir(output).entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot)==QStringList({"run1_0001_EXT.csv","run1_0001_INT.csv"}),
+        "Output contains exactly the CSV pair, with raw ATD and integrity report in the archive");
+  check(recordingFiles().contains(currentFile)&&desktop::sessionCsvSources(currentFile).size()==2,
+        "Archived recording and its published pair are discoverable for replay");
   loadSession(currentFile);wait();check(page==11&&backend.replayCount()==metrics.recorded,"Saved session opens for indexed replay");
   if(backend.replayCount()){seekReplay(backend.replayCount()-1);wait();check(backend.selected.id>0&&backend.replayIndex==backend.replayCount()-1,"Replay seeks to the end");}
   const auto liveCapture=currentFile;const auto older=directory+"/different-replay-"+QUuid::createUuid().toString(QUuid::Id128)+".atd";aero::Recorder otherWriter;bool otherCreated=otherWriter.open(std::filesystem::path(older.toStdWString()));auto otherRecord=aero::synthetic(99);otherRecord.words[0]=0xBEEF;otherCreated=otherCreated&&otherWriter.append(otherRecord)&&otherWriter.close();check(otherCreated,"Different replay fixture has distinct words and record identity");
@@ -94,6 +182,26 @@ bool Window::sessionWorkflowTest(const QString &directory) {
   check(recovery&&recovery->isVisible(),"Explicit folder recovery offers retained recordings without a completed export");
   if(recovery){for(auto button:recovery->findChildren<QPushButton *>())if(button->text()=="Later")button->click();settle(20);}
   check(QFileInfo::exists(unsaved)&&!backend.acquisition.active(),"Deferring recovery preserves raw bytes and never starts capture");
+  {
+    Window closeTest;
+    closeTest.settings.setValue("exportFolder",output+"-close");
+    closeTest.settings.setValue("nextRunName","Closing");
+    closeTest.backend.captureConfig.hardware=false;
+    closeTest.unlocked=true;
+    closeTest.show();
+    closeTest.startCapture();settle(180);
+    closeTest.csvNavigation->click();
+    auto path=closeTest.content->findChild<QLineEdit *>("savedCsvPath");
+    auto preview=closeTest.content->findChild<QPushButton *>("previewCsv");
+    if(path&&preview){path->setText(largePath);preview->click();}
+    check(closeTest.backend.acquisition.active()&&path&&preview,
+          "Shutdown fixture starts a CSV preview during capture");
+    closeTest.close();
+    for(int i=0;i<100&&closeTest.isVisible();++i)settle(20);
+    check(!closeTest.isVisible()&&!closeTest.backend.acquisition.active()&&
+          desktop::nextRunNumber(output+"-close")==2&&QFileInfo(closeTest.currentFile+".status.txt").isFile(),
+          "Closing during preview and capture preserves the finalized recording and run number");
+  }
   backend.recordingIndex.reset();backend.replaySource=false;sessionDir=oldDir;settings.clear();for(auto i=previous.begin();i!=previous.end();++i)settings.setValue(i.key(),i.value());
   QFile file(directory+"/session-workflow.txt");if(file.open(QIODevice::WriteOnly))file.write(report.join('\n').toUtf8());else passed=false;return passed;
 }
@@ -114,21 +222,46 @@ bool Window::hardwareConnectionTest(const QString &reportDirectory,const QString
     {"devices",QJsonArray{QJsonObject{{"name","SDK fixture — no physical card"},{"instance_id",board}}}},
     {"logical_assignments",QJsonArray{desktop::classifyDdcAssignment(0,{{"DeviceID",board},{"Channel",0},{"Family",3}}),desktop::classifyDdcAssignment(1,{{"DeviceID",board},{"Channel",1},{"Family",3}})}}};
   for(int c=1;c<=2;++c)for(auto b:{"A","B"})settings.setValue(QString("channel%1Bus %2").arg(c).arg(b),true);
-  settings.setValue("exportFolder",directory+"/csv");settings.setValue("nextRunName","run1");
+  const auto csvOutput=directory+"/csv-"+QUuid::createUuid().toString(QUuid::Id128);
+  settings.setValue("exportFolder",csvOutput);settings.setValue("nextRunName","run1");
+  navigate(2);QApplication::processEvents();
+  auto wizard=content->findChild<QStackedWidget *>("deviceWizard");
+  auto scan=content->findChild<QPushButton *>("scanButton");
+  check(wizard&&scan&&wizard->currentIndex()==0&&wizard->currentWidget()->isAncestorOf(scan)&&scan->isVisible(),
+        "Rescan DDC is visible on the first Device Assignment screen");
+  if(wizard&&scan){
+    scan->click();
+    check(discoveryRunning&&wait([&]{return !discoveryRunning;})&&hardwareDiscovery.value("sdk_fixture").toBool(),
+          "Rescan DDC refreshes the inventory from Device Assignment");
+    grab().save(directory+"/device-assignment.png");
+    recordingNavigation->click();QApplication::processEvents();
+    check(page==desktop::recordingSetupPage&&!content->findChild<QPushButton *>("scanButton")&&captureButton->isVisible()&&disconnectButton->isVisible(),
+          "Recording Setup keeps global connection controls and hides Rescan DDC");
+  }
+  bool headerOnEveryPage=true;
+  for(int route:{2,4,6,7,10,12,14,16,17,desktop::csvViewerPage,desktop::recordingSetupPage}){
+    if(route==desktop::csvViewerPage)csvNavigation->click();else navigate(route);
+    QApplication::processEvents();
+    headerOnEveryPage&=captureButton->isVisible()&&disconnectButton->isVisible();
+  }
+  check(headerOnEveryPage,"Connect and Disconnect stay visible across the operator workspaces, including CSV Viewer");
   navigate(4);wait([&]{return !discoveryRunning;});const auto before=QDir(directory).entryList({"*.atd"},QDir::Files).size();
-  connectDevices();wait([&]{return !connecting&&!connectAfterDiscovery&&!discoveryRunning;});
+  refreshOperatorState();captureButton->click();wait([&]{return !connecting&&!connectAfterDiscovery&&!discoveryRunning;});
   check(backend.acquisition.connected()&&!backend.acquisition.active()&&backend.acquisition.metrics().recorded==0,"Connect initializes without starting acquisition");
   check(QDir(directory).entryList({"*.atd"},QDir::Files).size()==before,"Connect creates no recording file");
   check(recordButton&&recordButton->isEnabled()&&recordButton->text()=="Start recording","Live Monitor exposes Start recording after Connect");
   for(int cycle=0;cycle<3;++cycle){
     if(recordButton)recordButton->click();wait([&]{return !connecting;});wait([&]{return backend.acquisition.metrics().recorded>=4||backend.acquisition.error();});
     check(backend.acquisition.active()&&backend.acquisition.metrics().recorded>=4,QString("Cycle %1 receives data after Start recording").arg(cycle+1));
-    if(cycle==2)disconnectDevices();else stopAndSave();wait([&]{return !savingSession;});
+    if(cycle==2){navigate(14);disconnectButton->click();}else stopAndSave();
+    wait([&]{return !savingSession;});
     check(!backend.acquisition.active()&&sessionSaveState=="Complete",QString("Cycle %1 stops and saves").arg(cycle+1));
     check(backend.acquisition.connected()==(cycle<2),"Stop retains connection; Disconnect releases it after save");
   }
-  connectDevices();wait([&]{return !connecting&&!connectAfterDiscovery&&!discoveryRunning;});check(backend.acquisition.connected()&&!backend.acquisition.active(),"Reconnect does not auto-record");disconnectDevices();
-  check(QDir(directory+"/csv").entryList({"*_EXT.csv","*_INT.csv"},QDir::Files).size()==6,"Three runs retain distinct paired CSVs");
+  captureButton->click();wait([&]{return !connecting&&!connectAfterDiscovery&&!discoveryRunning;});
+  check(backend.acquisition.connected()&&!backend.acquisition.active(),"Connect from Exports reconnects without recording");
+  disconnectButton->click();navigate(4);
+  check(QDir(csvOutput).entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot).size()==6,"Three runs retain distinct paired CSVs");
   backend.captureConfig.runtime=std::filesystem::path((directory+"/missing-runtime.dll").toStdWString());connectDevices();wait([&]{return !connecting&&!connectAfterDiscovery&&!discoveryRunning;});
   check(!backend.acquisition.connected()&&recordButton&&!recordButton->isEnabled(),"Failed SDK selection keeps Start recording disabled");
   const auto failure=connectionAttempt.value("error").toString();check(!failure.isEmpty()&&connectionAttempt.value("failure").toObject().contains("stage"),"Global pre-channel failure preserves structured connection detail");

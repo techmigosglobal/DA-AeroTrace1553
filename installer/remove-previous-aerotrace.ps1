@@ -127,7 +127,7 @@ try {
   if($InspectOnly){Write-Output 'Previous install validated. No application files were changed.';exit 0}
 
   Write-Output "Removing AeroTrace $($old.Version). Windows will retain the AeroTrace user-data folders."
-  $switches=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG')
+  $switches=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG','/NOCLEANLOCALDATA')
   $style='Hidden'
   if($ShowProgress){$switches[0]='/SILENT';$style='Normal'}
   $process=Start-Process -FilePath $uninstaller -ArgumentList $switches -WorkingDirectory $oldDir -WindowStyle $style -Wait -PassThru
