@@ -140,7 +140,7 @@ class Window : public QMainWindow {
   QPushButton *signalPillButton{};
   QPushButton *assistantNavigation{};
   QFrame *sidebar{};
-  QPushButton *sidebarToggle{},*captureButton{},*disconnectButton{};
+  QPushButton *sidebarToggle{},*captureButton{},*disconnectButton{},*pdfAssistantShortcut{};
   bool sidebarCollapsed{},monitorFocused{},sidebarBeforeFocus{},connecting{},automaticHeld{},connectionIsRecording{},disconnectAfterSave{};
   std::future<bool> connectionFuture;
   QTabBar *deviceTabs{};
@@ -156,6 +156,15 @@ class Window : public QMainWindow {
   bool plotPanelsInitialized{};
   QString replayProfileDescription;
   QStringList extraPlotIds;
+  struct CsvViewerState {
+    QString path;
+    int inputBaseIndex{0}, outputBaseIndex{0}, modeIndex{0}, channelIndex{0};
+    quint64 page{0};
+    int filterColumn{0}, filterMode{0};
+    QString filterValue;
+    bool filterApplied{false};
+    QSet<int> hiddenColumns;
+  } csvViewerState;
   void plotMonitorSelection();
   void refreshEngineeringTable();
   QTimer configurationRetry;
@@ -243,6 +252,7 @@ public:
   void startCapture();
   void setupOperatorShell();
   void openAeroTraceAssistant();
+  void refreshPdfAssistantShortcut();
   void setSidebarCollapsed(bool);
   void refreshOperatorState();
   void finishConnection();

@@ -5,6 +5,7 @@
 #include "services/runtime_paths.hpp"
 #include "services/ddc_discovery.hpp"
 #include "services/operator_style.hpp"
+#include "services/rag_extension.hpp"
 #include "widgets/startup_splash.hpp"
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -32,6 +33,24 @@ void Window::setupOperatorShell() {
   auto header=qobject_cast<QBoxLayout *>(captureButton->parentWidget()->layout());
   header->insertWidget(header->indexOf(disconnectButton),globalStopSave);
   globalStopSave->hide();
+  pdfAssistantShortcut=new QPushButton;
+  pdfAssistantShortcut->setObjectName("pdfAssistantShortcut");
+  pdfAssistantShortcut->setIcon(QIcon(":/icons/pdf-assistant.png"));
+  pdfAssistantShortcut->setIconSize(QSize(24,24));
+  pdfAssistantShortcut->setFixedSize(36,36);
+  pdfAssistantShortcut->setCursor(Qt::PointingHandCursor);
+  pdfAssistantShortcut->setAccessibleName("Launch PDF Assistant");
+  pdfAssistantShortcut->setToolTip("Launch Intelligent PDF Assistant");
+  header->addWidget(pdfAssistantShortcut);
+  connect(pdfAssistantShortcut,&QPushButton::clicked,this,[this]{
+    const auto info=desktop::readInstalledRagExtension();
+    QString err;
+    if(!desktop::launchRagExtension(info,&err)){
+      toast(err.isEmpty()?QString("PDF Assistant is not installed."):err);
+      refreshPdfAssistantShortcut();
+    }
+  });
+  refreshPdfAssistantShortcut();
   connect(globalStopSave,&QPushButton::clicked,this,[this]{stopAndSave();});
   captureSummary=new QLabel(this);
   captureSummary->setAccessibleName("Recording integrity and output");
@@ -118,6 +137,7 @@ void Window::setupOperatorShell() {
   QWidget::setTabOrder(previous,captureButton);
   QWidget::setTabOrder(captureButton,globalStopSave);
   QWidget::setTabOrder(globalStopSave,disconnectButton);
+  QWidget::setTabOrder(disconnectButton,pdfAssistantShortcut);
 
   if(auto rightLayout=findChild<QVBoxLayout *>("rightLayout")) {
     workflowStepper=new QFrame(findChild<QWidget *>("rightPanel"));

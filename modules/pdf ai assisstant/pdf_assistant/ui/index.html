@@ -8,12 +8,12 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Sidebar: Document Library -->
+    <!-- Left Sidebar: Attached PDF files -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="brand">
           <span class="brand-icon">📄</span>
-          <span class="brand-title">PDF Assistant</span>
+          <span class="brand-title">Attached PDF files</span>
         </div>
       </div>
 
@@ -26,9 +26,13 @@
         </div>
       </label>
 
-      <div class="section-label">Your Documents</div>
+      <button type="button" class="preview-toggle-btn" id="togglePreviewBtn">
+        <span>👁 Open Preview</span>
+      </button>
+
+      <div class="section-label">Attached Files</div>
       <div class="doc-list" id="docList">
-        <div class="empty-hint">No PDFs uploaded yet.</div>
+        <div class="empty-hint">No PDFs attached yet.</div>
       </div>
 
       <div class="sidebar-footer">
@@ -36,50 +40,26 @@
       </div>
     </aside>
 
-    <!-- Center Pane: PDF Viewer -->
-    <section class="pdf-pane">
-      <div class="pane-toolbar">
-        <div class="toolbar-group">
-          <button class="tool-btn" id="prevPageBtn" disabled>◀</button>
-          <span class="page-indicator">
-            Page <input type="number" id="pageInput" min="1" value="1" disabled /> of <span id="totalPages">0</span>
-          </span>
-          <button class="tool-btn" id="nextPageBtn" disabled>▶</button>
-        </div>
-        <div class="toolbar-title" id="activeDocTitle">Select or upload a PDF</div>
-        <div class="toolbar-group">
-          <button class="tool-btn" id="zoomOutBtn" disabled>−</button>
-          <span class="zoom-label" id="zoomLabel">100%</span>
-          <button class="tool-btn" id="zoomInBtn" disabled>+</button>
-        </div>
-      </div>
+    <div class="resizer" id="leftResizer" title="Drag to resize sidebar" role="separator" aria-orientation="vertical"></div>
 
-      <div class="pdf-viewport" id="pdfViewport">
-        <div class="pdf-empty" id="pdfEmpty">
-          <div class="empty-card">
-            <h2>Upload a PDF to begin</h2>
-            <p>Ask any question in your own words. The assistant understands meaning across pages and explains concepts clearly—without asking you clarification questions.</p>
-          </div>
-        </div>
-        <div class="pdf-canvas-wrap hidden" id="pdfCanvasWrap">
-          <img id="pdfPageImg" alt="PDF Page" />
-          <div class="highlight-layer" id="highlightLayer"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Right Pane: ChatGPT-like Assistant -->
+    <!-- Center Pane: Chat UI -->
     <section class="chat-pane">
       <div class="pane-toolbar">
-        <div class="toolbar-title">AI Explanation Chat</div>
+        <div class="toolbar-title" id="chatHeaderTitle">AI Explanation Chat</div>
         <button class="tool-btn" id="newChatBtn" title="Start a fresh chat for this PDF">+ New Chat</button>
       </div>
 
       <div class="chat-messages" id="chatMessages">
         <div class="chat-welcome">
           <h3>Ask anything about your PDF</h3>
-          <p>Type any question, follow-up, or request like <em>"Explain this topic in simple English"</em> or <em>"Compare both methods"</em>.</p>
+          <p>Select or upload a PDF on the left, then ask any question, follow-up, or request like <em>"Explain this topic in simple English"</em>.</p>
         </div>
+      </div>
+
+      <div class="quick-prompts" id="quickPrompts">
+        <button type="button" class="quick-chip" data-prompt="Summarize this PDF with numbered key takeaways." disabled>Summarize PDF</button>
+        <button type="button" class="quick-chip" data-prompt="List the main components and key points with numbered explanations." disabled>Key Points</button>
+        <button type="button" class="quick-chip" data-prompt="Explain the main concept of this document in simple, numbered steps." disabled>Explain Simply</button>
       </div>
 
       <form class="chat-input-bar" id="chatForm">
@@ -92,6 +72,55 @@
         <button type="submit" class="send-btn" id="sendBtn" disabled>Send</button>
       </form>
     </section>
+
+    <div class="resizer" id="rightResizer" title="Drag to resize right panel" role="separator" aria-orientation="vertical"></div>
+
+    <!-- Right Pane: Past chats (default) or PDF Preview (on Open Preview click) -->
+    <aside class="right-pane" id="rightPane">
+      <!-- Past chats view -->
+      <div class="right-panel-view" id="pastChatsView">
+        <div class="pane-toolbar">
+          <div class="toolbar-title">Past chats</div>
+          <button class="tool-btn" id="pastChatsNewBtn" title="Start a new chat">+ New</button>
+        </div>
+        <div class="past-chats-list" id="pastChatsList">
+          <div class="empty-hint">Select a PDF to view past chats.</div>
+        </div>
+      </div>
+
+      <!-- PDF Preview view (hidden until Open Preview is clicked) -->
+      <div class="right-panel-view hidden" id="pdfPreviewView">
+        <div class="pane-toolbar preview-toolbar">
+          <div class="toolbar-group">
+            <button class="tool-btn" id="prevPageBtn" disabled>◀</button>
+            <span class="page-indicator">
+              <input type="number" id="pageInput" min="1" value="1" disabled /> / <span id="totalPages">0</span>
+            </span>
+            <button class="tool-btn" id="nextPageBtn" disabled>▶</button>
+          </div>
+          <div class="toolbar-title" id="activeDocTitle">PDF Preview</div>
+          <div class="toolbar-group">
+            <button class="tool-btn" id="zoomOutBtn" disabled>−</button>
+            <span class="zoom-label" id="zoomLabel">100%</span>
+            <button class="tool-btn" id="zoomInBtn" disabled>+</button>
+            <button class="tool-btn" id="closePreviewBtn" title="Back to Past chats">Past chats</button>
+          </div>
+        </div>
+
+        <div class="pdf-viewport" id="pdfViewport">
+          <div class="pdf-empty" id="pdfEmpty">
+            <div class="empty-card">
+              <h3>No PDF selected</h3>
+              <p>Select or upload a PDF on the left to preview its pages.</p>
+            </div>
+          </div>
+          <div class="pdf-canvas-wrap hidden" id="pdfCanvasWrap">
+            <img id="pdfPageImg" alt="PDF Page" />
+            <div class="highlight-layer" id="highlightLayer"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
   </div>
 
   <script src="/static/app.js"></script>

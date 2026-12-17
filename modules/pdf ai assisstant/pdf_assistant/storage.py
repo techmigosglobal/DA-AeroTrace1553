@@ -253,6 +253,20 @@ class LocalStorage:
 
     # ---- Conversations & Messages ----
 
+    def list_conversations(self, doc_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT c.*,
+                       (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+                FROM conversations c
+                WHERE c.document_id = ?
+                ORDER BY c.updated_at DESC
+                """,
+                (doc_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def get_or_create_conversation(self, doc_id: str, conversation_id: str | None = None) -> dict[str, Any]:
         with self._conn() as conn:
             if conversation_id:
@@ -309,6 +323,18 @@ class LocalStorage:
                 "UPDATE conversations SET updated_at = ? WHERE id = ?",
                 (now, conversation_id),
             )
+            if role == "user":
+                conv_row = conn.execute(
+                    "SELECT title FROM conversations WHERE id = ?",
+                    (conversation_id,),
+                ).fetchone()
+                if conv_row and conv_row["title"] in ("New Chat", "PDF Discussion"):
+                    snippet = " ".join(content.strip().split())[:48]
+                    if snippet:
+                        conn.execute(
+                            "UPDATE conversations SET title = ? WHERE id = ?",
+                            (snippet, conversation_id),
+                        )
         return {
             "id": msg_id,
             "conversation_id": conversation_id,

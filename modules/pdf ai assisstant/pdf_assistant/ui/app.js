@@ -1,7 +1,9 @@
 const state = {
   documents: [],
+  conversations: [],
   activeDocId: null,
   activeConversationId: null,
+  previewOpen: false,
   currentPage: 1,
   totalPages: 0,
   zoom: 1.6,
@@ -19,15 +21,16 @@ function renderMarkdown(text, citations = []) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
-  // Bold, inline code, headings, bullet lists
+  // Bold, inline code, headings, bullet & numbered lists
   let html = esc
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/^### (.+)$/gm, "<h4>$1</h4>")
     .replace(/^## (.+)$/gm, "<h3>$1</h3>")
-    .replace(/^- (.+)$/gm, "<li>$1</li>");
+    .replace(/^- (.+)$/gm, "<ul><li>$1</li></ul>")
+    .replace(/^\d+\.\s+(.+)$/gm, "<ol><li>$1</li></ol>");
 
-  html = html.replace(/(<li>.*<\/li>\n?)+/gs, (m) => `<ul>${m}</ul>`);
+  html = html.replace(/<\/ul>\n?<ul>/g, "").replace(/<\/ol>\n?<ol>/g, "");
 
   // Replace [Page X] with clickable citation pill
   html = html.replace(/\[Pages?\s*(\d+)(?:\s*[-–]\s*\d+)?\]/g, (full, pNum) => {
@@ -40,7 +43,7 @@ function renderMarkdown(text, citations = []) {
     .map((block) => {
       const trimmed = block.trim();
       if (!trimmed) return "";
-      if (trimmed.startsWith("<h") || trimmed.startsWith("<ul")) return trimmed;
+      if (trimmed.startsWith("<h") || trimmed.startsWith("<ul") || trimmed.startsWith("<ol")) return trimmed;
       return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
     })
     .join("");
@@ -122,9 +125,11 @@ function renderDocList() {
       if (state.activeDocId === id) {
         state.activeDocId = null;
         state.activeConversationId = null;
+        state.conversations = [];
         state.totalPages = 0;
         renderPdfEmpty();
         renderWelcomeChat();
+        renderPastChats();
       }
       await fetchDocuments();
     });
@@ -139,7 +144,8 @@ async function selectDocument(docId) {
   state.totalPages = doc ? doc.page_count : 0;
 
   renderDocList();
-  el("activeDocTitle").textContent = doc ? doc.filename : "Document";
+  el("activeDocTitle").textContent = doc ? doc.filename : "PDF Preview";
+  el("chatHeaderTitle").textContent = doc ? `Chat · ${doc.filename}` : "AI Explanation Chat";
   updateChatAvailability(doc);
   renderPdfPage();
 
@@ -147,12 +153,79 @@ async function selectDocument(docId) {
   const data = await res.json();
   state.activeConversationId = data.conversation.id;
   renderMessages(data.messages);
+  await fetchPastChats(docId);
+}
+
+function setRightPreviewOpen(open) {
+  state.previewOpen = open;
+  el("pastChatsView").classList.toggle("hidden", open);
+  el("pdfPreviewView").classList.toggle("hidden", !open);
+  const btn = el("togglePreviewBtn");
+  if (btn) {
+    btn.classList.toggle("active", open);
+    btn.innerHTML = open ? "<span>💬 Show Past Chats</span>" : "<span>👁 Open Preview</span>";
+  }
+  if (open) renderPdfPage();
+}
+
+async function fetchPastChats(docId = state.activeDocId) {
+  if (!docId) {
+    state.conversations = [];
+    renderPastChats();
+    return;
+  }
+  const res = await fetch(`/api/documents/${docId}/conversations`);
+  state.conversations = await res.json();
+  renderPastChats();
+}
+
+function renderPastChats() {
+  const list = el("pastChatsList");
+  if (!list) return;
+  if (!state.activeDocId) {
+    list.innerHTML = `<div class="empty-hint">Select a PDF to view past chats.</div>`;
+    return;
+  }
+  if (!state.conversations.length) {
+    list.innerHTML = `<div class="empty-hint">No past chats yet. Ask a question to start one.</div>`;
+    return;
+  }
+  list.innerHTML = state.conversations
+    .map((c) => {
+      const activeClass = c.id === state.activeConversationId ? "active" : "";
+      const when = c.updated_at ? new Date(c.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+      const count = c.message_count ?? 0;
+      const safeTitle = (c.title || "New Chat").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return `
+        <button type="button" class="past-chat-item ${activeClass}" data-conv="${c.id}">
+          <span class="past-chat-title" title="${safeTitle}">${safeTitle}</span>
+          <span class="past-chat-meta"><span>${count} msg${count === 1 ? "" : "s"}</span><span>${when}</span></span>
+        </button>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll(".past-chat-item").forEach((item) => {
+    item.addEventListener("click", () => selectConversation(item.dataset.conv));
+  });
+}
+
+async function selectConversation(conversationId) {
+  if (!state.activeDocId || !conversationId) return;
+  const res = await fetch(`/api/documents/${state.activeDocId}/messages?conversation_id=${encodeURIComponent(conversationId)}`);
+  const data = await res.json();
+  state.activeConversationId = data.conversation.id;
+  renderMessages(data.messages);
+  renderPastChats();
 }
 
 function updateChatAvailability(doc) {
   const ready = Boolean(doc && doc.status === "ready" && !state.isStreaming);
   el("chatInput").disabled = !ready;
   el("sendBtn").disabled = !ready;
+  document.querySelectorAll(".quick-chip").forEach((chip) => {
+    chip.disabled = !ready;
+  });
   el("chatInput").placeholder =
     doc && doc.status === "processing"
       ? `Processing PDF (${doc.stage})...`
@@ -276,6 +349,7 @@ function appendMessageElement(role, content, citations = []) {
 function attachCitationHandlers(container, citations) {
   container.querySelectorAll(".cite-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
+      setRightPreviewOpen(true);
       jumpToPage(Number(pill.dataset.page), citations);
     });
   });
@@ -375,6 +449,7 @@ el("chatForm").addEventListener("submit", async (e) => {
     state.isStreaming = false;
     const active = state.documents.find((d) => d.id === state.activeDocId);
     updateChatAvailability(active);
+    fetchPastChats(state.activeDocId);
     el("chatInput").focus();
   }
 });
@@ -385,6 +460,14 @@ el("chatInput").addEventListener("keydown", (e) => {
     e.preventDefault();
     el("chatForm").dispatchEvent(new Event("submit"));
   }
+});
+
+document.querySelectorAll(".quick-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    if (chip.disabled) return;
+    el("chatInput").value = chip.dataset.prompt || "";
+    el("chatForm").dispatchEvent(new Event("submit"));
+  });
 });
 
 // Upload events
@@ -418,8 +501,8 @@ el("zoomInBtn").addEventListener("click", () => {
   renderPdfPage();
 });
 
-// New Chat
-el("newChatBtn").addEventListener("click", async () => {
+// New Chat & Preview Toggle
+async function startNewChat() {
   if (!state.activeDocId) return;
   const res = await fetch("/api/conversations", {
     method: "POST",
@@ -429,9 +512,67 @@ el("newChatBtn").addEventListener("click", async () => {
   const conv = await res.json();
   state.activeConversationId = conv.id;
   renderWelcomeChat();
-});
+  await fetchPastChats(state.activeDocId);
+}
+
+el("newChatBtn").addEventListener("click", startNewChat);
+el("pastChatsNewBtn").addEventListener("click", startNewChat);
+el("togglePreviewBtn").addEventListener("click", () => setRightPreviewOpen(!state.previewOpen));
+el("closePreviewBtn").addEventListener("click", () => setRightPreviewOpen(false));
+
+// Resizable 3-pane layout
+function initPaneResizers() {
+  const sidebar = el("sidebar");
+  const rightPane = el("rightPane");
+  const leftResizer = el("leftResizer");
+  const rightResizer = el("rightResizer");
+  if (!sidebar || !rightPane || !leftResizer || !rightResizer) return;
+
+  const minCenter = 300;
+  const savedLeft = parseInt(localStorage.getItem("pdfAssistant.leftWidth") || "", 10);
+  const savedRight = parseInt(localStorage.getItem("pdfAssistant.rightWidth") || "", 10);
+  if (!Number.isNaN(savedLeft)) sidebar.style.width = `${Math.max(190, Math.min(480, savedLeft))}px`;
+  if (!Number.isNaN(savedRight)) rightPane.style.width = `${Math.max(240, Math.min(760, savedRight))}px`;
+
+  const bindResizer = (handle, side) => {
+    handle.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing");
+
+      const onMove = (ev) => {
+        const total = window.innerWidth;
+        if (side === "left") {
+          const maxLeft = Math.min(480, total - rightPane.offsetWidth - minCenter - 12);
+          const next = Math.max(190, Math.min(maxLeft, ev.clientX));
+          sidebar.style.width = `${next}px`;
+        } else {
+          const maxRight = Math.min(760, total - sidebar.offsetWidth - minCenter - 12);
+          const next = Math.max(240, Math.min(maxRight, total - ev.clientX));
+          rightPane.style.width = `${next}px`;
+        }
+      };
+
+      const onUp = () => {
+        handle.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        localStorage.setItem("pdfAssistant.leftWidth", String(sidebar.offsetWidth));
+        localStorage.setItem("pdfAssistant.rightWidth", String(rightPane.offsetWidth));
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  };
+
+  bindResizer(leftResizer, "left");
+  bindResizer(rightResizer, "right");
+}
 
 // Initialize
+initPaneResizers();
 const pill = el("providerPill");
 if (pill) {
   pill.textContent = "Built-in Offline AI (Ready)";

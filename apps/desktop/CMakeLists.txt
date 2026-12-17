@@ -44,7 +44,7 @@ add_dependencies(aerotrace_desktop aerotrace_provider_info)
 qt_add_resources(aerotrace_desktop styles PREFIX "/" FILES style.qss)
 file(GLOB AEROTRACE_ICONS CONFIGURE_DEPENDS "icons/*.svg")
 qt_add_resources(aerotrace_desktop operator_icons PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${AEROTRACE_ICONS})
-qt_add_resources(aerotrace_desktop app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons" FILES icons/aerotrace.ico)
+qt_add_resources(aerotrace_desktop app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons" FILES icons/aerotrace.ico icons/pdf-assistant.png)
 if(WIN32)
   if(MINGW)
     # Isolate RC from C++ definitions containing quoted paths/spaces (windres preprocessing limitation).

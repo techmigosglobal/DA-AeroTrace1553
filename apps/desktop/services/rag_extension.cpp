@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QComboBox>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -95,6 +96,22 @@ QString findTarExecutable() {
 
 QString ragExtensionsRoot() {
   return dataDirectory() + QStringLiteral("/Extensions");
+}
+
+QList<RagExtensionInfo> listInstalledRagExtensions() {
+  QList<RagExtensionInfo> list;
+  const QDir root(ragExtensionsRoot());
+  if (!root.exists()) return list;
+  const auto dirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+  for (const QFileInfo &entry : dirs) {
+    if (entry.fileName().startsWith(QLatin1Char('.'))) continue;
+    RagExtensionInfo info;
+    QString ignored;
+    if (parseManifestDir(entry.absoluteFilePath(), &info, &ignored)) {
+      list.append(info);
+    }
+  }
+  return list;
 }
 
 RagExtensionInfo readInstalledRagExtension(const QString &id) {
@@ -208,19 +225,26 @@ bool launchRagExtension(const RagExtensionInfo &info, QString *errorOut) {
   return true;
 }
 
-void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCheck) {
+void showRagExtensionDialog(QWidget *parent,
+                            const std::function<bool()> &busyCheck,
+                            const std::function<void()> &onChanged) {
   auto *dialog = new QDialog(parent);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setObjectName(QStringLiteral("ragExtensionDialog"));
-  dialog->setWindowTitle(QStringLiteral("AeroTrace Assistant — PDF RAG Extension"));
+  dialog->setWindowTitle(QStringLiteral("Install Extensions — AeroTrace"));
   dialog->setMinimumWidth(560);
 
   auto *layout = new QVBoxLayout(dialog);
   layout->setContentsMargins(18, 16, 18, 16);
   layout->setSpacing(12);
 
-  layout->addWidget(sectionHeading(QStringLiteral("PDF RAG Assistant"), QStringLiteral("file"), false,
-                                   QStringLiteral("Install and launch the offline Intelligent PDF Assistant (.ragpack).")));
+  layout->addWidget(sectionHeading(QStringLiteral("Install Extensions"), QStringLiteral("download"), false,
+                                   QStringLiteral("Install and launch offline AeroTrace extensions (.rag / .ragpack).")));
+
+  auto *extensionSelect = new QComboBox(dialog);
+  extensionSelect->setObjectName(QStringLiteral("installedExtensionSelect"));
+  extensionSelect->hide();
+  layout->addWidget(extensionSelect);
 
   auto *statusBadge = new QLabel(dialog);
   statusBadge->setWordWrap(true);
@@ -245,7 +269,7 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
   installBtn->setObjectName(QStringLiteral("installRagExtensionButton"));
   actionIcon(installBtn, QStringLiteral("download"));
 
-  auto *launchBtn = new QPushButton(QStringLiteral("Launch Assistant"), dialog);
+  auto *launchBtn = new QPushButton(QStringLiteral("Launch"), dialog);
   launchBtn->setObjectName(QStringLiteral("launchRagExtensionButton"));
   launchBtn->setProperty("primary", true);
   actionIcon(launchBtn, QStringLiteral("activity"), true);
@@ -263,8 +287,8 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
   layout->addLayout(actions);
 
   auto currentInfo = std::make_shared<RagExtensionInfo>();
-  auto refresh = [currentInfo, statusBadge, detailsLabel, launchBtn, uninstallBtn]() {
-    *currentInfo = readInstalledRagExtension();
+  auto installedList = std::make_shared<QList<RagExtensionInfo>>();
+  auto updateDetails = [currentInfo, statusBadge, detailsLabel, launchBtn, uninstallBtn]() {
     if (currentInfo->installed) {
       statusBadge->setStyleSheet(QStringLiteral(
           "background:#e2f3e8;color:#145331;border:1px solid #9bd1b5;border-radius:6px;padding:8px 12px;font-weight:600;"));
@@ -276,14 +300,42 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
     } else {
       statusBadge->setStyleSheet(QStringLiteral(
           "background:#f4f8fb;color:#3e5a70;border:1px solid #ccd9e5;border-radius:6px;padding:8px 12px;font-weight:600;"));
-      statusBadge->setText(QStringLiteral("Not installed"));
-      detailsLabel->setText(QStringLiteral("Select a .ragpack extension file (for example AeroTrace-PDF-RAG-Assistant-%1.ragpack) to install the offline PDF RAG Assistant.")
+      statusBadge->setText(QStringLiteral("No extensions installed"));
+      detailsLabel->setText(QStringLiteral("Select a .rag or .ragpack extension file (for example AeroTrace-PDF-RAG-Assistant-%1.ragpack) to install.")
                                 .arg(QCoreApplication::applicationVersion()));
       launchBtn->setEnabled(false);
       uninstallBtn->setEnabled(false);
     }
   };
+  auto refresh = [currentInfo, installedList, extensionSelect, updateDetails](const QString &preferId = QString()) {
+    *installedList = listInstalledRagExtensions();
+    QSignalBlocker blocker(extensionSelect);
+    extensionSelect->clear();
+    for (const auto &ext : *installedList) {
+      extensionSelect->addItem(QStringLiteral("%1 (v%2)").arg(ext.name, ext.version), ext.id);
+    }
+    extensionSelect->setVisible(installedList->size() > 1);
+    if (installedList->isEmpty()) {
+      *currentInfo = RagExtensionInfo{};
+    } else {
+      int idx = preferId.isEmpty() ? 0 : extensionSelect->findData(preferId);
+      if (idx < 0) idx = 0;
+      extensionSelect->setCurrentIndex(idx);
+      *currentInfo = installedList->at(idx);
+    }
+    updateDetails();
+  };
   refresh();
+
+  QObject::connect(extensionSelect, &QComboBox::currentIndexChanged, dialog,
+                   [currentInfo, installedList, updateDetails](int idx) {
+                     if (idx >= 0 && idx < installedList->size()) {
+                       *currentInfo = installedList->at(idx);
+                     } else {
+                       *currentInfo = RagExtensionInfo{};
+                     }
+                     updateDetails();
+                   });
 
   QObject::connect(installBtn, &QPushButton::clicked, dialog, [=]() {
     if (busyCheck && busyCheck()) {
@@ -294,8 +346,8 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
     const QString bundledExtDir = QCoreApplication::applicationDirPath() + QStringLiteral("/extensions");
     const QString initialDir = QDir(bundledExtDir).exists() ? bundledExtDir : QDir::homePath();
     const QString chosen = QFileDialog::getOpenFileName(
-        dialog, QStringLiteral("Select PDF RAG Extension (.ragpack)"), initialDir,
-        QStringLiteral("RAG Extension Packages (*.ragpack *.rgpack);;All files (*.*)"));
+        dialog, QStringLiteral("Select Extension Package (.rag / .ragpack)"), initialDir,
+        QStringLiteral("Extension Packages (*.rag *.ragpack *.rgpack);;All files (*.*)"));
     if (chosen.isEmpty()) return;
 
     installBtn->setEnabled(false);
@@ -317,7 +369,8 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
       progress->hide();
       installBtn->setEnabled(true);
       closeBtn->setEnabled(true);
-      refresh();
+      refresh(res.ok ? res.info.id : QString());
+      if (onChanged) onChanged();
       if (!res.ok) {
         QMessageBox::warning(dialog, QStringLiteral("Extension installation failed"), res.error);
       } else {
@@ -339,7 +392,7 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
     }
   });
 
-  QObject::connect(uninstallBtn, &QPushButton::clicked, dialog, [dialog, currentInfo, refresh]() {
+  QObject::connect(uninstallBtn, &QPushButton::clicked, dialog, [dialog, currentInfo, refresh, onChanged]() {
     if (QMessageBox::question(dialog, QStringLiteral("Uninstall extension"),
                               QStringLiteral("Remove %1 from %2?").arg(currentInfo->name, QDir::toNativeSeparators(currentInfo->installDir)),
                               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
@@ -351,6 +404,7 @@ void showRagExtensionDialog(QWidget *parent, const std::function<bool()> &busyCh
       return;
     }
     refresh();
+    if (onChanged) onChanged();
   });
 
   QObject::connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);

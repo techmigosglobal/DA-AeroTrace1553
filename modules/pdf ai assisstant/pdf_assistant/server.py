@@ -233,6 +233,11 @@ def create_conversation(req: NewConversationRequest) -> dict[str, Any]:
     return storage.create_conversation(req.document_id, req.title)
 
 
+@app.get("/api/documents/{doc_id}/conversations")
+def list_document_conversations(doc_id: str) -> list[dict[str, Any]]:
+    return storage.list_conversations(doc_id)
+
+
 @app.get("/api/documents/{doc_id}/messages")
 def get_document_messages(doc_id: str, conversation_id: str | None = None) -> dict[str, Any]:
     conv = storage.get_or_create_conversation(doc_id, conversation_id)

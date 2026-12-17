@@ -136,7 +136,7 @@ end;
 
 procedure DrawSignal();
 var
-  W, H, Center, Step, X, I, Marker, Radius: Integer;
+  W, H, Center, Step, X, I, Marker, ProgressX, Radius, Halo: Integer;
 begin
   if not SignalVisible or (SignalImage = nil) then exit;
   W := SignalImage.Width;
@@ -149,7 +149,9 @@ begin
   SignalImage.Bitmap.Canvas.Brush.Color := clWindow;
   SignalImage.Bitmap.Canvas.Pen.Color := clWindow;
   SignalImage.Bitmap.Canvas.Rectangle(0, 0, W, H);
-  SignalImage.Bitmap.Canvas.Pen.Color := $00897648;
+
+  // Subtle base waveform
+  SignalImage.Bitmap.Canvas.Pen.Color := $00DCD4C8;
   SignalImage.Bitmap.Canvas.Pen.Width := ScaleX(2);
   SignalImage.Bitmap.Canvas.MoveTo(0, Center);
   for I := 1 to 12 do begin
@@ -162,13 +164,36 @@ begin
     end;
   end;
   SignalImage.Bitmap.Canvas.LineTo(W, Center);
+
+  // Completed progress highlight along the waveform
   Radius := ScaleX(3);
-  Marker := Radius + ((W - 2 * Radius) * InstallPercent) div 100;
+  ProgressX := Radius + ((W - 2 * Radius) * InstallPercent) div 100;
+  SignalImage.Bitmap.Canvas.Pen.Color := $00436314;
+  SignalImage.Bitmap.Canvas.MoveTo(0, Center);
+  for I := 1 to 12 do begin
+    X := I * Step;
+    if X > ProgressX then break;
+    case I mod 6 of
+      2: SignalImage.Bitmap.Canvas.LineTo(X, Center - ScaleY(4));
+      3: SignalImage.Bitmap.Canvas.LineTo(X, Center + ScaleY(4));
+    else
+      SignalImage.Bitmap.Canvas.LineTo(X, Center);
+    end;
+  end;
+  if ProgressX > 0 then SignalImage.Bitmap.Canvas.LineTo(ProgressX, Center);
+
+  Marker := ProgressX;
   if SignalTimer <> 0 then
     Marker := Radius + SignalPhase;
-  SignalImage.Bitmap.Canvas.Pen.Color := $00547724;
-  SignalImage.Bitmap.Canvas.Brush.Color := $00547724;
-  SignalImage.Bitmap.Canvas.Ellipse(Marker - Radius, Center-Radius, Marker+Radius, Center+Radius);
+
+  // Soft outer halo + crisp AeroTrace green pulse dot
+  Halo := ScaleX(6);
+  SignalImage.Bitmap.Canvas.Pen.Color := $00D2EBDE;
+  SignalImage.Bitmap.Canvas.Brush.Color := $00D2EBDE;
+  SignalImage.Bitmap.Canvas.Ellipse(Marker - Halo, Center - Halo, Marker + Halo, Center + Halo);
+  SignalImage.Bitmap.Canvas.Pen.Color := $00436314;
+  SignalImage.Bitmap.Canvas.Brush.Color := $00436314;
+  SignalImage.Bitmap.Canvas.Ellipse(Marker - Radius, Center - Radius, Marker + Radius, Center + Radius);
   SignalImage.Invalidate;
 end;
 
@@ -182,12 +207,14 @@ end;
 
 procedure SignalTimerProc(Arg1: HWND; Arg2: UINT; Arg3: UINT_PTR; Arg4: DWORD);
 var
-  Span: Integer;
+  Span, StepPx: Integer;
 begin
   if (SignalTimer = 0) or (Arg3 <> SignalTimer) then exit;
   Span := SignalImage.Width - 2 * ScaleX(3);
   if Span <= 0 then exit;
-  SignalPhase := (SignalPhase + ScaleX(3)) mod Span;
+  StepPx := ScaleX(1);
+  if StepPx < 1 then StepPx := 1;
+  SignalPhase := (SignalPhase + StepPx) mod Span;
   DrawSignal();
 end;
 
@@ -196,7 +223,7 @@ begin
   if SignalVisible and SignalMotion and ((SignalStage = 2) or (SignalStage = 3)) then begin
     if SignalTimer = 0 then begin
       SignalPhase := 0;
-      SignalTimer := SetTimer(0, 0, 32, CreateCallback(@SignalTimerProc));
+      SignalTimer := SetTimer(0, 0, 60, CreateCallback(@SignalTimerProc));
     end;
   end else StopSignalAnimation();
   DrawSignal();

@@ -160,6 +160,10 @@ QPushButton#sidebarToggle {
 QPushButton#sidebarToggle:hover {background:#eef6f2;}
 QWidget#secondaryNavigation QPushButton {font-size:14px;padding-top:6px;padding-bottom:6px;}
 QPushButton#alertsButton,QPushButton#preferencesButton {padding:7px;background:transparent;border:1px solid transparent;}
+QPushButton#pdfAssistantShortcut {padding:4px;background:#ffffff;border:1px solid #c9d7e3;border-radius:8px;min-height:28px;}
+QPushButton#pdfAssistantShortcut:hover {background:#e3f3eb;border-color:#6da88b;}
+QPushButton#pdfAssistantShortcut:pressed {background:#d2ebde;}
+QPushButton#pdfAssistantShortcut:focus {border:2px solid #146343;}
 QPushButton#alertsButton:hover,QPushButton#preferencesButton:hover {background:#e8f1f5;border:1px solid #ccdce7;}
 QPushButton#alertsButton:focus,QPushButton#preferencesButton:focus,QPushButton#sidebarToggle:focus {border:1px solid #377bb0;}
 QPushButton[primary="true"]:enabled,QPushButton#globalCaptureButton:enabled {

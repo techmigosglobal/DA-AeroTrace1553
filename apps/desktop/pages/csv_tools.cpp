@@ -183,14 +183,48 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
   auto shown=std::make_shared<Preview>();
   auto activeFilter=std::make_shared<CsvPreviewFilter>();
   auto hiddenColumns=std::make_shared<QSet<int>>();
+  const bool persistPageState=!qobject_cast<QDialog *>(parent);
+  auto restoredFilterCol=std::make_shared<int>(-1);
+  const auto saveViewerState=[this,persistPageState,path,inputBase,outputBase,mode,channel,page,filterColumn,filterMode,filterValue,activeFilter,hiddenColumns]{
+    if(!persistPageState)return;
+    csvViewerState.path=path->text().trimmed();
+    csvViewerState.inputBaseIndex=inputBase->currentIndex();
+    csvViewerState.outputBaseIndex=outputBase->currentIndex();
+    csvViewerState.modeIndex=mode->currentIndex();
+    csvViewerState.channelIndex=channel->currentIndex();
+    csvViewerState.page=*page;
+    csvViewerState.filterColumn=activeFilter->active()?activeFilter->column:filterColumn->currentIndex();
+    csvViewerState.filterMode=filterMode->currentIndex();
+    csvViewerState.filterValue=filterValue->text().trimmed();
+    csvViewerState.filterApplied=activeFilter->active();
+    csvViewerState.hiddenColumns=*hiddenColumns;
+  };
+  if(persistPageState&&!csvViewerState.path.isEmpty()&&QFileInfo::exists(csvViewerState.path)){
+    inputBase->setCurrentIndex(qBound(0,csvViewerState.inputBaseIndex,inputBase->count()-1));
+    outputBase->setCurrentIndex(qBound(0,csvViewerState.outputBaseIndex,outputBase->count()-1));
+    mode->setCurrentIndex(qBound(0,csvViewerState.modeIndex,mode->count()-1));
+    confirm->setVisible(mode->currentIndex()==1);
+    outputBase->setEnabled(mode->currentIndex()==0);
+    channel->setCurrentIndex(qBound(0,csvViewerState.channelIndex,channel->count()-1));
+    *page=csvViewerState.page;
+    filterMode->setCurrentIndex(qBound(0,csvViewerState.filterMode,filterMode->count()-1));
+    filterValue->setText(csvViewerState.filterValue);
+    *hiddenColumns=csvViewerState.hiddenColumns;
+    if(csvViewerState.filterApplied){
+      *restoredFilterCol=csvViewerState.filterColumn;
+      *activeFilter={qMax(0,csvViewerState.filterColumn),csvViewerState.filterValue,csvViewerState.filterMode==1};
+    }
+    path->setText(csvViewerState.path);
+  }
   const auto applyColumnVisibility=[table,hiddenColumns]{
     for(int c=0;c<table->columnCount();++c) table->setColumnHidden(c,hiddenColumns->contains(c));
   };
-  const auto resetFilter=[activeFilter,hiddenColumns,filterBar,filterValue,clearFilter,page]{
+  const auto resetFilter=[activeFilter,hiddenColumns,filterBar,filterValue,clearFilter,page,saveViewerState]{
     *activeFilter={};hiddenColumns->clear();*page=0;
     filterValue->clear();
     clearFilter->setEnabled(false);
     filterBar->hide();
+    saveViewerState();
   };
   connect(path,&QLineEdit::textChanged,dialog,resetFilter);
   connect(mode,&QComboBox::currentIndexChanged,dialog,resetFilter);
@@ -228,7 +262,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     if(auto d=qobject_cast<QDialog *>(parent))d->close();
     openSignalMappingForRoute(route);
   });
-  *run=[this,dialog,path,inputBase,outputBase,mode,channel,confirm,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,page,generation,cancellation,preview,save,previous,next,cancel,mappings,shown,plot,mapRow,sources,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,hiddenColumns,applyColumnVisibility,clearFilter](bool exporting){
+  *run=[this,dialog,path,inputBase,outputBase,mode,channel,confirm,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,page,generation,cancellation,preview,save,previous,next,cancel,mappings,shown,plot,mapRow,sources,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,hiddenColumns,applyColumnVisibility,clearFilter,restoredFilterCol,saveViewerState](bool exporting){
     if(path->text().trimmed().isEmpty())return;
     if(exporting&&mode->currentIndex()==1&&(!confirm->isChecked()||mappings.empty())){status->setText("Define and publish active signals first, and confirm the mapping checkbox before engineering conversion.");return;}
     QString output;
@@ -254,7 +288,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     const auto conversionMode=mode->currentIndex();
     const auto offset=requestedPage*100;
     connect(watcher,&QFutureWatcher<CsvJobResult>::finished,dialog,
-      [this,watcher,token,generation,path,mode,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,preview,save,previous,next,cancel,page,requestedPage,conversionMode,exporting,output,input,radix,offset,shown,inputBase,channel,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,filter,applyColumnVisibility,clearFilter]{
+      [this,watcher,token,generation,path,mode,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,preview,save,previous,next,cancel,page,requestedPage,conversionMode,exporting,output,input,radix,offset,shown,inputBase,channel,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,filter,applyColumnVisibility,clearFilter,restoredFilterCol,saveViewerState]{
       const auto result=watcher->result();
       watcher->deleteLater();
       if(token!=*generation)return;
@@ -300,7 +334,8 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
       }
       *shown={input,result.radix?result.radix:radix,conversionMode,requestedPage,result.generic,
         input.endsWith(".atd",Qt::CaseInsensitive),result.more,result.raw,result.records,result.sourceRows,result.header,result.verifiedChannel,filter};
-      const int selectedColumn=samePreview?filterColumn->currentIndex():0;
+      const int selectedColumn=*restoredFilterCol>=0?*restoredFilterCol:(samePreview?filterColumn->currentIndex():0);
+      *restoredFilterCol=-1;
       filterColumn->clear();
       for(int i=0;i<result.header.size();++i){
         const auto heading=result.header[i];
@@ -308,6 +343,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
           QString("Column %1 %2").arg(i+1).arg(heading).trimmed():heading);
       }
       filterColumn->setCurrentIndex(qBound(0,selectedColumn,qMax(0,filterColumn->count()-1)));
+      saveViewerState();
       filterBar->setVisible(!result.header.isEmpty());clearFilter->setEnabled(filter.active());
       table->clear();table->setColumnCount(result.header.size());table->setHorizontalHeaderLabels(result.header);table->setRowCount(result.rows.size());
       emptyTitle->setText(filter.active()?"No matching rows":"No data rows");
@@ -541,7 +577,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
   connect(applyFilter,&QPushButton::clicked,dialog,apply);
   connect(filterValue,&QLineEdit::returnPressed,dialog,apply);
   connect(clearFilter,&QPushButton::clicked,dialog,[filterValue,apply]{filterValue->clear();apply();});
-  connect(manageColumns,&QPushButton::clicked,dialog,[dialog,table,shown,hiddenColumns,applyColumnVisibility,status]{
+  connect(manageColumns,&QPushButton::clicked,dialog,[dialog,table,shown,hiddenColumns,applyColumnVisibility,status,saveViewerState]{
     if(shown->rawHeader.isEmpty()&&table->columnCount()==0)return;
     const int colCount=table->columnCount()>0?table->columnCount():shown->rawHeader.size();
     QDialog colDlg(dialog);
@@ -588,10 +624,17 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     });
     if(colDlg.exec()==QDialog::Accepted){
       applyColumnVisibility();
+      saveViewerState();
       const int visibleCount=colCount-hiddenColumns->size();
       status->setText(QString("Showing %1 of %2 column(s). Export will save only visible columns and matching rows.").arg(visibleCount).arg(colCount));
     }
   });
+  connect(inputBase,&QComboBox::currentIndexChanged,dialog,[saveViewerState](int){saveViewerState();});
+  connect(outputBase,&QComboBox::currentIndexChanged,dialog,[saveViewerState](int){saveViewerState();});
+  connect(channel,&QComboBox::currentIndexChanged,dialog,[saveViewerState](int){saveViewerState();});
+  if(persistPageState&&!path->text().trimmed().isEmpty()){
+    QTimer::singleShot(0,dialog,[run]{(*run)(false);});
+  }
   connect(previous,&QPushButton::clicked,dialog,[page,run]{if(*page)--*page;(*run)(false);});connect(next,&QPushButton::clicked,dialog,[page,run]{++*page;(*run)(false);});
   connect(mode,&QComboBox::currentIndexChanged,dialog,[confirm,outputBase,page](int index){confirm->setVisible(index==1);outputBase->setEnabled(index==0);*page=0;});
   connect(cancel,&QPushButton::clicked,dialog,[cancellation]{(*cancellation)->store(true);});connect(close,&QPushButton::clicked,dialog,[this,parent]{if(auto d=qobject_cast<QDialog *>(parent))d->close();else navigate(4);});connect(dialog,&QObject::destroyed,[cancellation]{(*cancellation)->store(true);});

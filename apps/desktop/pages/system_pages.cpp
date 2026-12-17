@@ -12,9 +12,21 @@ void Window::openAeroTraceAssistant() {
 }
 #else
 void Window::openAeroTraceAssistant() {
-  desktop::showRagExtensionDialog(this, [this] { return backend.acquisition.active() || savingSession; });
+  desktop::showRagExtensionDialog(
+      this,
+      [this] { return backend.acquisition.active() || savingSession; },
+      [this] { refreshPdfAssistantShortcut(); });
 }
 #endif
+
+void Window::refreshPdfAssistantShortcut() {
+  if (!pdfAssistantShortcut) return;
+  const auto info = desktop::readInstalledRagExtension();
+  pdfAssistantShortcut->setVisible(info.installed);
+  if (info.installed) {
+    pdfAssistantShortcut->setToolTip(QString("Launch %1 (v%2)").arg(info.name, info.version));
+  }
+}
 
 void Window::preferences() {
     auto form = showForm<Ui::PreferencesPage>();
@@ -102,9 +114,9 @@ void Window::diagnostics() {
   setupTile(form.openLogsButton,"file","Open Logs",false);
   setupTile(form.exportDiagnosticsButton,"download","Export Diagnostics",false);
   setupTile(form.openGuideButton,"help","User Guide",false);
-  auto *pdfAssistant = new QPushButton("AeroTrace Assistant");
+  auto *pdfAssistant = new QPushButton("Install Extensions");
   pdfAssistant->setObjectName("docintelExtensionButton");
-  desktop::actionIcon(pdfAssistant,"file");
+  desktop::actionIcon(pdfAssistant,"download");
   form.bodyLayout->insertWidget(2, pdfAssistant, 0, Qt::AlignLeft);
   connect(pdfAssistant, &QPushButton::clicked, this, &Window::openAeroTraceAssistant);
   form.captureState->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
