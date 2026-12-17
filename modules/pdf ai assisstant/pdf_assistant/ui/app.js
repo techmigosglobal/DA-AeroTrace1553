@@ -245,9 +245,6 @@ function updateChatAvailability(doc) {
   const ready = Boolean(doc && doc.status === "ready" && !state.isStreaming);
   el("chatInput").disabled = !ready;
   el("sendBtn").disabled = !ready;
-  document.querySelectorAll(".quick-chip").forEach((chip) => {
-    chip.disabled = !ready;
-  });
   el("chatInput").placeholder =
     doc && doc.status === "processing"
       ? `Processing PDF (${doc.stage})...`
@@ -482,14 +479,6 @@ el("chatInput").addEventListener("keydown", (e) => {
     e.preventDefault();
     el("chatForm").dispatchEvent(new Event("submit"));
   }
-});
-
-document.querySelectorAll(".quick-chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    if (chip.disabled) return;
-    el("chatInput").value = chip.dataset.prompt || "";
-    el("chatForm").dispatchEvent(new Event("submit"));
-  });
 });
 
 // Upload events

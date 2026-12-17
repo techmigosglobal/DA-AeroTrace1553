@@ -53,8 +53,11 @@ class HybridRetriever:
         if not chunks:
             return []
 
-        # 1. BM25 lexical scores (complementary signal)
-        tokenized_corpus = [_tokenize_for_bm25(c["text"]) for c in chunks]
+        # 1. BM25 lexical scores (include section headings for accurate section/topic hits)
+        tokenized_corpus = [
+            _tokenize_for_bm25(f"{c.get('section_path', '')} {c['text']}")
+            for c in chunks
+        ]
         query_tokens = _tokenize_for_bm25(search_query)
         bm25_scores = np.zeros(len(chunks), dtype=np.float32)
         if query_tokens and any(tokenized_corpus):
@@ -75,6 +78,17 @@ class HybridRetriever:
                 if mat.shape[1] == q_vec.shape[0]:
                     sem_scores = mat @ q_vec
 
+        # 2b. Explicit page-number targeting (e.g., "page 5", "p. 12")
+        requested_pages = {
+            int(p)
+            for p in re.findall(r"(?:\bpages?\b|\bp\.)\s*(\d+)", original_query, flags=re.IGNORECASE)
+        }
+        page_boost = np.zeros(len(chunks), dtype=np.float32)
+        if requested_pages:
+            for idx, c in enumerate(chunks):
+                if any(c["page_start"] <= p <= c["page_end"] for p in requested_pages):
+                    page_boost[idx] = 0.55
+
         # 3. Reciprocal Rank Fusion (semantic weighted higher than lexical to prevent common-word traps)
         sem_order = np.argsort(-sem_scores)
         bm25_order = np.argsort(-bm25_scores)
@@ -85,11 +99,12 @@ class HybridRetriever:
 
         k = 60.0
         w_sem = 1.5 if np.any(sem_scores > 0) else 0.0
-        w_lex = 0.7 if np.any(bm25_scores > 0) else 0.0
-        rrf_scores = (w_sem / (k + sem_rank)) + (w_lex / (k + bm25_rank))
+        w_lex = 0.8 if np.any(bm25_scores > 0) else 0.0
+        rrf_scores = (w_sem / (k + sem_rank)) + (w_lex / (k + bm25_rank)) + page_boost
 
-        # Combine into initial candidate pool (top 10 keeps local LLM reranking fast)
-        candidate_indices = np.argsort(-rrf_scores)[: min(10, len(chunks))]
+        # Combine into initial candidate pool
+        pool_size = min(24 if not use_llm_rerank else 12, len(chunks))
+        candidate_indices = np.argsort(-rrf_scores)[:pool_size]
         candidates = [
             RetrievedChunk(
                 chunk=chunks[int(idx)],
@@ -97,9 +112,13 @@ class HybridRetriever:
                 bm25_score=float(bm25_scores[int(idx)]),
                 rrf_score=float(rrf_scores[int(idx)]),
                 rerank_score=float(
-                    0.75 * max(0.0, sem_scores[int(idx)]) + 0.25 * bm25_scores[int(idx)]
+                    min(
+                        1.0,
+                        (0.75 * max(0.0, sem_scores[int(idx)]) + 0.25 * bm25_scores[int(idx)])
+                        + page_boost[int(idx)],
+                    )
                     if np.any(sem_scores > 0)
-                    else bm25_scores[int(idx)]
+                    else min(1.0, float(bm25_scores[int(idx)]) + float(page_boost[int(idx)]))
                 ),
             )
             for idx in candidate_indices
@@ -109,18 +128,21 @@ class HybridRetriever:
         if use_llm_rerank and self.llm is not None and self.llm.settings.active_api_key_configured():
             candidates = self._llm_rerank(original_query, search_query, candidates)
 
-        # 5. Calibrated relevance threshold filtering (with semantic safety net for noisy OCR/paraphrases)
+        # 5. Calibrated relevance threshold filtering (with semantic/lexical safety net)
         filtered = [c for c in candidates if c.rerank_score >= relevance_threshold]
         filtered.sort(key=lambda c: c.rerank_score, reverse=True)
         if not filtered and candidates:
-            best = max(candidates, key=lambda c: c.semantic_score)
-            if best.semantic_score >= 0.25:
-                filtered = sorted(candidates, key=lambda c: c.semantic_score, reverse=True)[:2]
+            best = max(candidates, key=lambda c: max(c.semantic_score, c.bm25_score))
+            if best.semantic_score >= 0.20 or best.bm25_score >= 0.35 or requested_pages:
+                filtered = sorted(candidates, key=lambda c: c.rerank_score, reverse=True)[:3]
         selected = filtered[:top_k]
 
         # 6. Expand adjacent context only for top surviving hits (same section)
         if not selected:
             return []
+        if not use_llm_rerank:
+            selected.sort(key=lambda c: (c.chunk["page_start"], c.chunk["chunk_index"]))
+            return selected
         by_index = {c["chunk_index"]: c for c in chunks}
         seen_ids = {rc.chunk["id"] for rc in selected}
         expanded: list[RetrievedChunk] = list(selected)

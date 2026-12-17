@@ -648,35 +648,6 @@ body.resizing {
   color: var(--accent);
 }
 
-.quick-prompts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 12px 0 12px;
-  background: var(--bg);
-}
-
-.quick-chip {
-  background: var(--panel);
-  color: var(--accent);
-  border: 1px solid var(--accent-border);
-  border-radius: 99px;
-  padding: 4px 11px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.quick-chip:not(:disabled):hover {
-  background: var(--accent-soft);
-}
-
-.quick-chip:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .msg-bubble code {
   background: #eef4f8;
   color: #142d3a;
