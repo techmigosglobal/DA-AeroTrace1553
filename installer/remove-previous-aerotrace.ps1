@@ -118,9 +118,11 @@ try {
       }
     }
   }
-  $running=Get-CimInstance Win32_Process -Filter "Name = 'AeroTrace1553.exe' OR Name = 'aerotrace_ddc_helper_x86.exe' OR Name = 'llama-server.exe'"
+  $running=@(Get-Process -Name 'AeroTrace1553','aerotrace_ddc_helper_x86','llama-server' -ErrorAction SilentlyContinue)
   foreach($process in $running){
-    if(!$process.ExecutablePath -or $process.ExecutablePath.StartsWith($oldDir+'\',[StringComparison]::OrdinalIgnoreCase)){
+    $exePath=$null
+    try { $exePath=$process.Path } catch {}
+    if(!$exePath -or $exePath.StartsWith($oldDir+'\',[StringComparison]::OrdinalIgnoreCase)){
       throw 'Stop and save any active capture, disconnect, and exit AeroTrace before installing.'
     }
   }
