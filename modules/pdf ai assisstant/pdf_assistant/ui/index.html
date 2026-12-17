@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Intelligent PDF Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar: Document Library -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-icon">📄</span>
+          <span class="brand-title">PDF Assistant</span>
+        </div>
+      </div>
+
+      <label class="upload-dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept=".pdf,application/pdf" hidden />
+        <div class="upload-icon">+</div>
+        <div class="upload-text">
+          <strong>Upload PDF</strong>
+          <span>Click or drag &amp; drop</span>
+        </div>
+      </label>
+
+      <div class="section-label">Your Documents</div>
+      <div class="doc-list" id="docList">
+        <div class="empty-hint">No PDFs uploaded yet.</div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="provider-pill ok" id="providerPill">Built-in Offline AI (Ready)</div>
+      </div>
+    </aside>
+
+    <!-- Center Pane: PDF Viewer -->
+    <section class="pdf-pane">
+      <div class="pane-toolbar">
+        <div class="toolbar-group">
+          <button class="tool-btn" id="prevPageBtn" disabled>◀</button>
+          <span class="page-indicator">
+            Page <input type="number" id="pageInput" min="1" value="1" disabled /> of <span id="totalPages">0</span>
+          </span>
+          <button class="tool-btn" id="nextPageBtn" disabled>▶</button>
+        </div>
+        <div class="toolbar-title" id="activeDocTitle">Select or upload a PDF</div>
+        <div class="toolbar-group">
+          <button class="tool-btn" id="zoomOutBtn" disabled>−</button>
+          <span class="zoom-label" id="zoomLabel">100%</span>
+          <button class="tool-btn" id="zoomInBtn" disabled>+</button>
+        </div>
+      </div>
+
+      <div class="pdf-viewport" id="pdfViewport">
+        <div class="pdf-empty" id="pdfEmpty">
+          <div class="empty-card">
+            <h2>Upload a PDF to begin</h2>
+            <p>Ask any question in your own words. The assistant understands meaning across pages and explains concepts clearly—without asking you clarification questions.</p>
+          </div>
+        </div>
+        <div class="pdf-canvas-wrap hidden" id="pdfCanvasWrap">
+          <img id="pdfPageImg" alt="PDF Page" />
+          <div class="highlight-layer" id="highlightLayer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Pane: ChatGPT-like Assistant -->
+    <section class="chat-pane">
+      <div class="pane-toolbar">
+        <div class="toolbar-title">AI Explanation Chat</div>
+        <button class="tool-btn" id="newChatBtn" title="Start a fresh chat for this PDF">+ New Chat</button>
+      </div>
+
+      <div class="chat-messages" id="chatMessages">
+        <div class="chat-welcome">
+          <h3>Ask anything about your PDF</h3>
+          <p>Type any question, follow-up, or request like <em>"Explain this topic in simple English"</em> or <em>"Compare both methods"</em>.</p>
+        </div>
+      </div>
+
+      <form class="chat-input-bar" id="chatForm">
+        <textarea
+          id="chatInput"
+          rows="1"
+          placeholder="Ask a question about the uploaded PDF..."
+          disabled
+        ></textarea>
+        <button type="submit" class="send-btn" id="sendBtn" disabled>Send</button>
+      </form>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

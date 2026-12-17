@@ -20,7 +20,7 @@ qt_add_executable(aerotrace_desktop
   pages/profile_runtime.cpp pages/engineering_setup.cpp pages/analysis_tools.cpp pages/csv_tools.cpp
   services/profile_io.hpp
   pages/manual_mappings.cpp pages/live_engineering.cpp services/manual_mapping.cpp forms/manual_mappings.ui tests/manual_mapping_gui.cpp
-  pages/support_pages.cpp services/session_store.cpp services/session_store.hpp pages/hardware_pages.cpp services/ddc_discovery.cpp services/ddc_discovery.hpp services/card_manager.cpp services/card_manager.hpp services/runtime_paths.hpp services/ui_observer.hpp
+  pages/support_pages.cpp services/session_store.cpp services/session_store.hpp pages/hardware_pages.cpp services/ddc_discovery.cpp services/ddc_discovery.hpp services/card_manager.cpp services/card_manager.hpp services/runtime_paths.hpp services/ui_observer.hpp services/rag_extension.cpp services/rag_extension.hpp
   tests/rt_monitor_gui.cpp
   pages/page_catalog.hpp
   forms/welcome_page.ui forms/device_page.ui forms/ddc_method.ui forms/dashboard_page.ui

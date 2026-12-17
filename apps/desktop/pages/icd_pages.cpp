@@ -46,8 +46,14 @@ void Window::exports() {
     QPainter p2(&prevPm);p2.setCompositionMode(QPainter::CompositionMode_SourceIn);p2.fillRect(prevPm.rect(),QColor("#16804a"));p2.end();
     form.previewHeaderIcon->setPixmap(prevPm);
   }
-  form.exportStart->addAction(desktop::operatorIcon("restore"),QLineEdit::LeadingPosition);
-  form.exportEnd->addAction(desktop::operatorIcon("restore"),QLineEdit::LeadingPosition);
+  auto *rangeRefresh=new QToolButton(form.configuration);
+  rangeRefresh->setObjectName("rangeRefreshButton");
+  rangeRefresh->setIcon(desktop::operatorIcon("restore"));
+  rangeRefresh->setIconSize(QSize(16,16));
+  rangeRefresh->setToolTip("Reset to full captured range");
+  rangeRefresh->setAccessibleName("Reset time range");
+  rangeRefresh->setFixedSize(32,32);
+  form.timeRangeGrid->addWidget(rangeRefresh,1,1,Qt::AlignCenter);
   desktop::actionIcon(form.viewAsCsvButton,"file",false,15);
   desktop::actionIcon(form.createExportButton,"download",true,15);
   connect(form.viewAsCsvButton,&QPushButton::clicked,this,[this]{csvTools(backend.replaySource ? currentReplay : QString());});
@@ -84,7 +90,7 @@ void Window::exports() {
   auto fullRange=new QPushButton("Use full captured range",form.rangeActions);
   desktop::actionIcon(fullRange,"restore",false,15);
   form.rangeActionsLayout->addWidget(fullRange);
-  connect(fullRange,&QPushButton::clicked,content,[this,form]{
+  const auto resetRange=[this,form]{
     const auto &records=backend.replaySource ? backend.replayRecords : backend.archive;
     if(records.empty()){form.exportStart->setText("00:00:00.000");form.exportEnd->setText("23:59:59.999");return;}
     const auto first=stamp(records.front().timestampNs).left(12);
@@ -93,7 +99,9 @@ void Window::exports() {
       form.exportStart->setText(first);
       form.exportEnd->setText(last);
     }
-  });
+  };
+  connect(rangeRefresh,&QToolButton::clicked,content,resetRange);
+  connect(fullRange,&QPushButton::clicked,content,resetRange);
 
   if(largeIndexed) {
     form.createExportButton->setText("Export loaded window");

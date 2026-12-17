@@ -57,13 +57,13 @@
             </item>
             <item><widget class="QLabel" name="timeRangeHeading"><property name="text"><string>Time Range</string></property></widget></item>
             <item>
-             <layout class="QGridLayout" name="timeRangeGrid" columnstretch="1,1">
-              <property name="horizontalSpacing"><number>10</number></property>
+             <layout class="QGridLayout" name="timeRangeGrid" columnstretch="1,0,1">
+              <property name="horizontalSpacing"><number>8</number></property>
               <property name="verticalSpacing"><number>4</number></property>
               <item row="0" column="0"><widget class="QLabel" name="startLabel"><property name="text"><string>Start</string></property></widget></item>
-              <item row="0" column="1"><widget class="QLabel" name="endLabel"><property name="text"><string>End</string></property></widget></item>
+              <item row="0" column="2"><widget class="QLabel" name="endLabel"><property name="text"><string>End</string></property></widget></item>
               <item row="1" column="0"><widget class="QLineEdit" name="exportStart"><property name="text"><string>00:00:00.000</string></property></widget></item>
-              <item row="1" column="1"><widget class="QLineEdit" name="exportEnd"><property name="text"><string>23:59:59.999</string></property></widget></item>
+              <item row="1" column="2"><widget class="QLineEdit" name="exportEnd"><property name="text"><string>23:59:59.999</string></property></widget></item>
              </layout>
             </item>
             <item><widget class="QWidget" name="rangeActions"><layout class="QVBoxLayout" name="rangeActionsLayout"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property></layout></widget></item>

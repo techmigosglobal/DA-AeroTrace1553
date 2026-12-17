@@ -242,9 +242,7 @@ public:
   void collectDiagnostics();
   void startCapture();
   void setupOperatorShell();
-#ifdef AEROTRACE_DOCINTEL_EXTENSION
   void openAeroTraceAssistant();
-#endif
   void setSidebarCollapsed(bool);
   void refreshOperatorState();
   void finishConnection();

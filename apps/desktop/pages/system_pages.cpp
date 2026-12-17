@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 #include "services/operator_style.hpp"
 #include "services/runtime_paths.hpp"
+#include "services/rag_extension.hpp"
 #include "ui_diagnostics_page.h"
 #include "ui_preferences_page.h"
 #ifdef AEROTRACE_DOCINTEL_EXTENSION
@@ -8,6 +9,10 @@
 
 void Window::openAeroTraceAssistant() {
   docintel::aerotrace::show_extension(this, [this] { return backend.acquisition.active() || savingSession; });
+}
+#else
+void Window::openAeroTraceAssistant() {
+  desktop::showRagExtensionDialog(this, [this] { return backend.acquisition.active() || savingSession; });
 }
 #endif
 
@@ -97,12 +102,11 @@ void Window::diagnostics() {
   setupTile(form.openLogsButton,"file","Open Logs",false);
   setupTile(form.exportDiagnosticsButton,"download","Export Diagnostics",false);
   setupTile(form.openGuideButton,"help","User Guide",false);
-#ifdef AEROTRACE_DOCINTEL_EXTENSION
   auto *pdfAssistant = new QPushButton("AeroTrace Assistant");
   pdfAssistant->setObjectName("docintelExtensionButton");
+  desktop::actionIcon(pdfAssistant,"file");
   form.bodyLayout->insertWidget(2, pdfAssistant, 0, Qt::AlignLeft);
   connect(pdfAssistant, &QPushButton::clicked, this, &Window::openAeroTraceAssistant);
-#endif
   form.captureState->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
   form.captureState->setStyleSheet("background:#e2f3e8;color:#166534;border-radius:10px;padding:3px 12px;font-size:12px;font-weight:700;");
   for(const auto *item:{"Secure physical dongle","DDC device connectivity","Driver compatibility","Sufficient disk space","Record folder access"}) {

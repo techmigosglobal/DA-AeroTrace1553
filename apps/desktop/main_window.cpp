@@ -173,7 +173,7 @@ void Window::navigate(int n){
     headingForm.pageTitle->setText(names[n]);
     headingForm.pageSubtitle->setText(subtitle(n));
     headingForm.eyebrow->hide();headingForm.pageSubtitle->hide();headingForm.pageTitle->hide();
-    if(n==4 || n==12 || n==desktop::csvViewerPage || n==desktop::recordingSetupPage) heading->hide();
+    if(n==2 || n==4 || n==12 || n==desktop::csvViewerPage || n==desktop::recordingSetupPage) heading->hide();
     titleActions = headingForm.pageActionsLayout;
     pageLayout->addWidget(heading);
     if(n==6 || n==7) {

@@ -12,11 +12,27 @@ struct CsvJobResult {
   QList<QStringList> rows,raw;
   QList<std::optional<aero::Record>> records;
   QList<quint64> sourceRows;
-  quint64 processed{},previewWarnings{};
+  quint64 processed{},previewWarnings{},exportedRows{},exportedCols{};
   unsigned verifiedChannel{};
   int radix{};
   bool generic{},more{},cancelled{};
 };
+
+QList<int> activeExportColumns(int columnCount,const QSet<int> &hidden) {
+  QList<int> cols;
+  cols.reserve(columnCount);
+  for(int c=0;c<columnCount;++c) if(!hidden.contains(c)) cols.append(c);
+  if(cols.isEmpty()) for(int c=0;c<columnCount;++c) cols.append(c);
+  return cols;
+}
+
+QStringList projectCsvColumns(const QStringList &row,const QList<int> &cols) {
+  if(cols.isEmpty()) return row;
+  QStringList out;
+  out.reserve(cols.size());
+  for(int c:cols) out<<(c>=0&&c<row.size()?row[c]:QString());
+  return out;
+}
 
 struct CsvPreviewFilter {
   int column{-1};
@@ -102,9 +118,12 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
   filterValue->setAccessibleName("Filter value");filterValue->setPlaceholderText("Enter a value");
   auto applyFilter=new QPushButton("Apply",filterBar);applyFilter->setObjectName("applyCsvFilter");
   auto clearFilter=new QPushButton("Clear",filterBar);clearFilter->setObjectName("clearCsvFilter");
-  for(auto button:{applyFilter,clearFilter}){button->setAutoDefault(false);button->setDefault(false);}
+  auto manageColumns=new QPushButton("Manage Columns",filterBar);manageColumns->setObjectName("manageCsvColumns");
+  desktop::actionIcon(manageColumns,"sliders",false,15);
+  for(auto button:{applyFilter,clearFilter,manageColumns}){button->setAutoDefault(false);button->setDefault(false);}
   filters->addWidget(filterLabel);filters->addWidget(filterColumn,1);filters->addWidget(filterMode);
   filters->addWidget(filterValue,2);filters->addWidget(applyFilter);filters->addWidget(clearFilter);
+  filters->addWidget(manageColumns);
   filterBar->hide();
   cardLayout->addWidget(filterBar);
   auto table=new QTableWidget(card);table->setObjectName("csvPreview");table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setWordWrap(false);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);cardLayout->addWidget(table,1);
@@ -163,8 +182,12 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
   };
   auto shown=std::make_shared<Preview>();
   auto activeFilter=std::make_shared<CsvPreviewFilter>();
-  const auto resetFilter=[activeFilter,filterBar,filterValue,clearFilter,page]{
-    *activeFilter={};*page=0;
+  auto hiddenColumns=std::make_shared<QSet<int>>();
+  const auto applyColumnVisibility=[table,hiddenColumns]{
+    for(int c=0;c<table->columnCount();++c) table->setColumnHidden(c,hiddenColumns->contains(c));
+  };
+  const auto resetFilter=[activeFilter,hiddenColumns,filterBar,filterValue,clearFilter,page]{
+    *activeFilter={};hiddenColumns->clear();*page=0;
     filterValue->clear();
     clearFilter->setEnabled(false);
     filterBar->hide();
@@ -205,7 +228,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     if(auto d=qobject_cast<QDialog *>(parent))d->close();
     openSignalMappingForRoute(route);
   });
-  *run=[this,dialog,path,inputBase,outputBase,mode,channel,confirm,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,page,generation,cancellation,preview,save,previous,next,cancel,mappings,shown,plot,mapRow,sources,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,clearFilter](bool exporting){
+  *run=[this,dialog,path,inputBase,outputBase,mode,channel,confirm,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,page,generation,cancellation,preview,save,previous,next,cancel,mappings,shown,plot,mapRow,sources,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,hiddenColumns,applyColumnVisibility,clearFilter](bool exporting){
     if(path->text().trimmed().isEmpty())return;
     if(exporting&&mode->currentIndex()==1&&(!confirm->isChecked()||mappings.empty())){status->setText("Define and publish active signals first, and confirm the mapping checkbox before engineering conversion.");return;}
     QString output;
@@ -214,8 +237,10 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     for(auto b:{preview,save,previous,next,plot,mapRow})b->setEnabled(false);
     filterBar->setEnabled(false);
     cancel->setEnabled(true);cancel->show();
-    const auto filter=exporting?CsvPreviewFilter{}:*activeFilter;
-    status->setText(exporting?"Converting the full CSV in the background…":
+    const auto filter=*activeFilter;
+    const auto hidden=*hiddenColumns;
+    status->setText(exporting?(filter.active()?"Exporting matching rows and selected columns in the background…":
+      "Converting the full CSV in the background…"):
       filter.active()?"Searching for matching rows…":"Loading preview rows…");
     auto watcher=new QFutureWatcher<CsvJobResult>(dialog);
     const auto input=path->text().trimmed();
@@ -229,7 +254,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     const auto conversionMode=mode->currentIndex();
     const auto offset=requestedPage*100;
     connect(watcher,&QFutureWatcher<CsvJobResult>::finished,dialog,
-      [this,watcher,token,generation,path,mode,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,preview,save,previous,next,cancel,page,requestedPage,conversionMode,exporting,output,input,radix,offset,shown,inputBase,channel,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,filter,clearFilter]{
+      [this,watcher,token,generation,path,mode,table,emptyOverlay,emptyTitle,emptySub,emptyBrowse,status,preview,save,previous,next,cancel,page,requestedPage,conversionMode,exporting,output,input,radix,offset,shown,inputBase,channel,refreshActions,filterBar,filterColumn,filterMode,filterValue,activeFilter,filter,applyColumnVisibility,clearFilter]{
       const auto result=watcher->result();
       watcher->deleteLater();
       if(token!=*generation)return;
@@ -265,7 +290,8 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
         return;
       }
       if(exporting){
-        status->setText(QString("Exported %1 source rows to %2. Original file preserved.").arg(result.processed).arg(output));
+        status->setText(QString("Exported %1 row(s) (%2 column(s)) to %3. Original file preserved.")
+          .arg(result.exportedRows).arg(result.exportedCols).arg(output));
         refreshActions();return;
       }
       if(!sameSource){refreshActions();status->setText("Select Preview to display the current file and conversion.");return;}
@@ -296,11 +322,12 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
         }
       }
       table->setVerticalHeaderLabels(labels);for(int c=0;c<result.header.size();++c)table->setColumnWidth(c,c==8?320:150);
+      applyColumnVisibility();
       if(table->rowCount())table->setCurrentCell(0,0);refreshActions();
       if(result.rows.isEmpty()){
         status->setText(filter.active()?"No rows match the filter.":QString("No data rows found in %1.").arg(QFileInfo(input).fileName()));
       }else if(filter.active()){
-        status->setText(QString("Matching rows %1–%2 · Filter applies to preview. Export uses the full file.")
+        status->setText(QString("Matching rows %1–%2 · Export saves matching rows and visible columns.")
           .arg(offset+1).arg(offset+result.rows.size()));
       }else if(result.previewWarnings){
         status->setText(QString("%1 row(s) on this page could not be interpreted with the selected format or input base.")
@@ -313,7 +340,7 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
     });
     const auto metadata=std::find_if(sources.begin(),sources.end(),[&](const auto &s){return s.path==input;});
     const auto source=metadata==sources.end()?desktop::SessionCsvSource{}:*metadata;
-    watcher->setFuture(QtConcurrent::run([input,output,exporting,inputRadix=radix,outputRadix=static_cast<aero::NumericRadix>(outputBase->currentData().toUInt()),engineering=conversionMode==1,selectedChannel=unsigned(channel->currentIndex()+1),offset,stopped,mappings,source,filter]() mutable {
+    watcher->setFuture(QtConcurrent::run([input,output,exporting,inputRadix=radix,outputRadix=static_cast<aero::NumericRadix>(outputBase->currentData().toUInt()),engineering=conversionMode==1,selectedChannel=unsigned(channel->currentIndex()+1),offset,stopped,mappings,source,filter,hidden]() mutable {
       CsvJobResult result;
       quint64 matching=0;
       const auto append=[&](const QStringList &row,const QStringList &raw,
@@ -330,8 +357,10 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
           aero::CsvExportOptions opts{aero::CsvLayout::Compact11,exporting?outputRadix:static_cast<aero::NumericRadix>(inputRadix)};
           result.radix=int(opts.radix);
           result.header=engineering?QStringList{"source_row","card_time","channel","bus","signal_id","engineering_value","unit","quality"}:QString::fromStdString(aero::sessionCsvHeader(opts)).trimmed().split(',');
+          const auto exportCols=exporting?activeExportColumns(result.header.size(),hidden):QList<int>{};
+          if(exporting)result.exportedCols=quint64(exportCols.size());
           QSaveFile destination(output);std::unique_ptr<QLockFile> lock;
-          if(exporting){lock=std::make_unique<QLockFile>(output+".lock");lock->setStaleLockTime(0);if(!lock->tryLock(0)||QFileInfo::exists(output))throw std::runtime_error("Destination exists or another conversion is using it");if(!destination.open(QIODevice::WriteOnly))throw std::runtime_error(destination.errorString().toStdString());destination.write(desktop::csvLine(result.header));}
+          if(exporting){lock=std::make_unique<QLockFile>(output+".lock");lock->setStaleLockTime(0);if(!lock->tryLock(0)||QFileInfo::exists(output))throw std::runtime_error("Destination exists or another conversion is using it");if(!destination.open(QIODevice::WriteOnly))throw std::runtime_error(destination.errorString().toStdString());destination.write(desktop::csvLine(projectCsvColumns(result.header,exportCols)));}
           std::array<std::optional<std::uint64_t>,2> previous;
           const auto scan=aero::scanRecording(std::filesystem::path(input.toStdWString()),[&](const aero::Record &record,std::uint64_t){
             if(stopped->load()){result.cancelled=true;return false;}
@@ -356,8 +385,10 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
             }
             for(const auto &row:converted){
               if(exporting){
-                const auto encoded=desktop::csvLine(row);
+                if(!filter.matches(row))continue;
+                const auto encoded=desktop::csvLine(projectCsvColumns(row,exportCols));
                 if(destination.write(encoded)!=encoded.size())throw std::runtime_error("CSV output write failed");
+                ++result.exportedRows;
               }else if(!append(row,engineering?row:cells,engineering?std::nullopt:std::optional(record)))return false;
             }
             return true;
@@ -377,19 +408,51 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
         try {
           format=std::make_unique<desktop::CsvInput>(file);
         } catch(const std::exception &) {
-          if(exporting)throw;
           if(!file.seek(0))throw;
           const auto firstRow=desktop::csvRow(file);
           if(firstRow.trimmed().isEmpty())throw std::runtime_error("CSV file is empty");
           result.generic=true;
           result.header=desktop::csvCells(firstRow);
+          QTemporaryFile destination;
+          std::unique_ptr<QLockFile> lock;
+          QList<int> exportCols;
+          if(exporting) {
+            QString error;
+            const auto outputInfo=QFileInfo(output);
+            const auto staging=desktop::csvStagingDirectory(outputInfo.absolutePath(),error);
+            if(staging.isEmpty())throw std::runtime_error(error.toStdString());
+            const auto canonical=QFileInfo(outputInfo.absolutePath()).canonicalFilePath()+'/'+outputInfo.fileName();
+            const auto key=QString::fromLatin1(QCryptographicHash::hash(canonical.toCaseFolded().toUtf8(),QCryptographicHash::Sha256).toHex());
+            lock=std::make_unique<QLockFile>(QDir(staging).filePath("conversion-"+key+".lock"));
+            lock->setStaleLockTime(0);
+            if(!lock->tryLock(0)||QFileInfo::exists(output))throw std::runtime_error("Destination exists or another conversion is using it");
+            destination.setFileTemplate(QDir(staging).filePath("conversion-XXXXXX.tmp"));
+            if(!destination.open())throw std::runtime_error(destination.errorString().toStdString());
+            exportCols=activeExportColumns(result.header.size(),hidden);
+            result.exportedCols=quint64(exportCols.size());
+            destination.write(desktop::csvLine(projectCsvColumns(result.header,exportCols)));
+          }
           while(!file.atEnd()){
             if(stopped->load()){result.cancelled=true;return result;}
             const auto bytes=desktop::csvRow(file);if(bytes.trimmed().isEmpty())continue;++result.processed;
-            if(!filter.active()&&result.processed<=offset){++matching;continue;}
+            if(!exporting&&!filter.active()&&result.processed<=offset){++matching;continue;}
             auto cells=desktop::csvCells(bytes);
+            if(exporting){
+              if(!filter.matches(cells))continue;
+              const auto encoded=desktop::csvLine(projectCsvColumns(cells,exportCols));
+              if(destination.write(encoded)!=encoded.size())throw std::runtime_error("CSV output write failed");
+              ++result.exportedRows;
+              continue;
+            }
             while(result.header.size()<cells.size())result.header<<QString("Column %1").arg(result.header.size()+1);
             if(!append(cells,cells,std::nullopt))break;
+          }
+          if(exporting){
+            if(stopped->load()){result.cancelled=true;return result;}
+            if(destination.error()!=QFileDevice::NoError||!destination.flush())throw std::runtime_error("CSV output write failed");
+            destination.close();
+            if(!destination.rename(output))throw std::runtime_error("Could not publish the CSV. Existing files were preserved.");
+            destination.setAutoRemove(false);
           }
           return result;
         }
@@ -410,7 +473,9 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
           if(!destination.open())throw std::runtime_error(destination.errorString().toStdString());
         }
         result.header=engineering?QStringList{"source_row","card_time","channel","bus","signal_id","engineering_value","unit","quality"}:format->header;
-        if(exporting)destination.write(desktop::csvLine(result.header));
+        const auto exportCols=exporting?activeExportColumns(result.header.size(),hidden):QList<int>{};
+        if(exporting)result.exportedCols=quint64(exportCols.size());
+        if(exporting)destination.write(desktop::csvLine(projectCsvColumns(result.header,exportCols)));
         while(!file.atEnd()){
           if(stopped->load()){result.cancelled=true;return result;}
           const auto bytes=desktop::csvRow(file);if(bytes.trimmed().isEmpty())continue;++result.processed;
@@ -446,8 +511,10 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
           }
           for(const auto &row:converted){
             if(exporting){
-              const auto encoded=desktop::csvLine(row);
+              if(!filter.matches(row))continue;
+              const auto encoded=desktop::csvLine(projectCsvColumns(row,exportCols));
               if(destination.write(encoded)!=encoded.size())throw std::runtime_error("CSV output write failed");
+              ++result.exportedRows;
             }else if(!append(row,row,std::nullopt))break;
           }
           if(result.more)break;
@@ -474,6 +541,57 @@ QWidget *Window::buildCsvViewerWidget(QWidget *parent,const QString &recording) 
   connect(applyFilter,&QPushButton::clicked,dialog,apply);
   connect(filterValue,&QLineEdit::returnPressed,dialog,apply);
   connect(clearFilter,&QPushButton::clicked,dialog,[filterValue,apply]{filterValue->clear();apply();});
+  connect(manageColumns,&QPushButton::clicked,dialog,[dialog,table,shown,hiddenColumns,applyColumnVisibility,status]{
+    if(shown->rawHeader.isEmpty()&&table->columnCount()==0)return;
+    const int colCount=table->columnCount()>0?table->columnCount():shown->rawHeader.size();
+    QDialog colDlg(dialog);
+    colDlg.setWindowTitle("Manage Columns");
+    colDlg.setMinimumSize(380,440);
+    auto *lay=new QVBoxLayout(&colDlg);
+    lay->setContentsMargins(16,14,16,14);
+    lay->setSpacing(10);
+    auto *hint=new QLabel("Choose which columns to display and include when exporting:",&colDlg);
+    hint->setWordWrap(true);
+    lay->addWidget(hint);
+    auto *quick=new QHBoxLayout;
+    auto *allBtn=new QPushButton("Select All",&colDlg);
+    auto *noneBtn=new QPushButton("Select None",&colDlg);
+    quick->addWidget(allBtn);quick->addWidget(noneBtn);quick->addStretch(1);
+    lay->addLayout(quick);
+    auto *list=new QListWidget(&colDlg);
+    for(int c=0;c<colCount;++c){
+      const QString name=table->horizontalHeaderItem(c)?table->horizontalHeaderItem(c)->text():shown->rawHeader.value(c,QString("Column %1").arg(c+1));
+      auto *item=new QListWidgetItem(name,list);
+      item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+      item->setCheckState(hiddenColumns->contains(c)?Qt::Unchecked:Qt::Checked);
+    }
+    lay->addWidget(list,1);
+    auto *errLbl=new QLabel(&colDlg);
+    errLbl->setStyleSheet("color:#a73d32;font-size:12px;");
+    errLbl->hide();
+    lay->addWidget(errLbl);
+    auto *btns=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&colDlg);
+    lay->addWidget(btns);
+    QObject::connect(allBtn,&QPushButton::clicked,list,[list]{for(int i=0;i<list->count();++i)list->item(i)->setCheckState(Qt::Checked);});
+    QObject::connect(noneBtn,&QPushButton::clicked,list,[list]{for(int i=0;i<list->count();++i)list->item(i)->setCheckState(Qt::Unchecked);});
+    QObject::connect(btns,&QDialogButtonBox::rejected,&colDlg,&QDialog::reject);
+    QObject::connect(btns,&QDialogButtonBox::accepted,&colDlg,[&]{
+      QSet<int> nextHidden;
+      for(int i=0;i<list->count();++i) if(list->item(i)->checkState()!=Qt::Checked) nextHidden.insert(i);
+      if(nextHidden.size()>=list->count()){
+        errLbl->setText("Select at least one column to display and export.");
+        errLbl->show();
+        return;
+      }
+      *hiddenColumns=nextHidden;
+      colDlg.accept();
+    });
+    if(colDlg.exec()==QDialog::Accepted){
+      applyColumnVisibility();
+      const int visibleCount=colCount-hiddenColumns->size();
+      status->setText(QString("Showing %1 of %2 column(s). Export will save only visible columns and matching rows.").arg(visibleCount).arg(colCount));
+    }
+  });
   connect(previous,&QPushButton::clicked,dialog,[page,run]{if(*page)--*page;(*run)(false);});connect(next,&QPushButton::clicked,dialog,[page,run]{++*page;(*run)(false);});
   connect(mode,&QComboBox::currentIndexChanged,dialog,[confirm,outputBase,page](int index){confirm->setVisible(index==1);outputBase->setEnabled(index==0);*page=0;});
   connect(cancel,&QPushButton::clicked,dialog,[cancellation]{(*cancellation)->store(true);});connect(close,&QPushButton::clicked,dialog,[this,parent]{if(auto d=qobject_cast<QDialog *>(parent))d->close();else navigate(4);});connect(dialog,&QObject::destroyed,[cancellation]{(*cancellation)->store(true);});

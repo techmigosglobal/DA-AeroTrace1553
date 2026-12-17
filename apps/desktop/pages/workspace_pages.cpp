@@ -41,6 +41,8 @@ void Window::recordingSetup() {
     "Choose the name, location, and format for each recording’s CSV files."));
   auto form=new QFormLayout;
   form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setVerticalSpacing(10);
+  form->setHorizontalSpacing(14);
   body->addLayout(form);
   auto name=new QLineEdit(settings.value("nextRunName","Run").toString());
   name->setObjectName("runNameEdit");name->setAccessibleName("Run name");
@@ -51,10 +53,12 @@ void Window::recordingSetup() {
   number->setReadOnly(true);
   form->addRow("Run number",number);
   auto folderRow=new QHBoxLayout;
+  folderRow->setContentsMargins(0,0,0,0);
+  folderRow->setSpacing(8);
   auto folder=new QLineEdit(settings.value("exportFolder",desktop::defaultExportDirectory()).toString());
   folder->setObjectName("csvFolderEdit");folder->setAccessibleName("CSV output folder");
-  auto browse=new QPushButton("Browse…");browse->setObjectName("browseCsvFolder");desktop::actionIcon(browse,"folder");
-  folderRow->addWidget(folder,1);folderRow->addWidget(browse);
+  auto browse=new QPushButton("Browse");browse->setObjectName("browseCsvFolder");desktop::actionIcon(browse,"folder");
+  folderRow->addWidget(folder,1,Qt::AlignVCenter);folderRow->addWidget(browse,0,Qt::AlignVCenter);
   form->addRow("CSV folder",folderRow);
   auto format=new QComboBox;
   format->setObjectName("sessionCsvLayout");format->setAccessibleName("CSV column layout");
@@ -187,6 +191,8 @@ void Window::refreshRtDashboard() {
   QStringList detail;for(int ch=0;ch<2;++ch){const auto &v=activity.channels[ch][selectedRt];detail<<QString("CH%1 %2: %3").arg(ch+1).arg(ch?"Internal":"External").arg(v.responses?QString("%1 responses · last device time %2 · Bus %3").arg(v.responses).arg(stamp(v.lastNs)).arg(v.buses==3?"A + B":v.buses==1?"A":"B"):"No response observed");}rtDetail->setText(QString("RT %1\n").arg(selectedRt,2,10,QChar('0'))+detail.join("\n"));
 }
 void Window::device() {
+  pageLayout->setContentsMargins(18,8,18,10);
+  pageLayout->setSpacing(10);
   auto wizard=new QStackedWidget(content);
   wizard->setObjectName("deviceWizard");
   pageLayout->addWidget(wizard,1);

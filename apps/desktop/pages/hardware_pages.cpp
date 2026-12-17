@@ -95,6 +95,7 @@ void Window::scanUnfinishedRecordings(const QString &folder) {
     if(closingCapture)return;
     auto dialog=new QDialog(this);dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setObjectName("unsavedRecordings");dialog->setWindowTitle("Recordings awaiting CSV export");dialog->resize(620,360);
     auto body=new QVBoxLayout(dialog);
+    body->setContentsMargins(16,14,16,14);body->setSpacing(10);
     auto note=new QLabel(files.isEmpty()?"No recordings are awaiting export in the locations checked.":
       "These recordings are in the archive or a previous recording folder. Select a recording to save its CSVs.",dialog);
     note->setWordWrap(true);body->addWidget(note);
@@ -103,7 +104,8 @@ void Window::scanUnfinishedRecordings(const QString &folder) {
     list->setCurrentRow(0);
     auto buttons=new QDialogButtonBox(dialog);
     auto save=buttons->addButton("Save CSVs",QDialogButtonBox::AcceptRole);save->setEnabled(!files.isEmpty());
-    auto browse=buttons->addButton("Browse another folder…",QDialogButtonBox::ActionRole);
+    auto browse=buttons->addButton("Browse another folder",QDialogButtonBox::ActionRole);
+    desktop::actionIcon(browse,"folder");
     auto later=buttons->addButton("Later",QDialogButtonBox::RejectRole);body->addWidget(buttons);
     connect(browse,&QPushButton::clicked,dialog,[this,dialog]{
       const auto selected=QFileDialog::getExistingDirectory(dialog,"Find unfinished recordings",sessionDir);

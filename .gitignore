@@ -26,3 +26,7 @@ preferences.ini
 /test-results/
 /local-sdks/
 /local-tools/
+modules/pdf ai assisstant/build/
+modules/pdf ai assisstant/dist/
+modules/pdf ai assisstant/*.zip
+*.gguf

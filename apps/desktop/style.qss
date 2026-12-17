@@ -176,6 +176,7 @@ QWidget#assistantPage,QWidget#workspaceStack {background:#f3f7fb;}
 QPushButton#icdChatButton,QPushButton#alertsButton,QPushButton#assistantNavigation,
 QPushButton#nav5,QPushButton#nav8,QPushButton#nav9,QPushButton#nav15 {display:none;}
 QFrame#recordingSetup[card="true"] {background:#ffffff;border:1px solid #ccd9e5;border-radius:8px;}
+QPushButton#browseCsvFolder {padding:6px 14px;min-height:20px;border-radius:6px;}
 QWidget#plotSurface {min-height:240px;}
 QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox {background:#fbfdff;border:1px solid #b8cbd9;border-radius:6px;color:#172b3a;padding:6px 8px;}
 QComboBox::down-arrow {image:url(:/icons/chevron-down.svg);width:13px;height:13px;}
