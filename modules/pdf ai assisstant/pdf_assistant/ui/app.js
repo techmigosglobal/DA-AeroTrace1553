@@ -101,7 +101,7 @@ function renderDocList() {
         <div class="doc-item ${activeClass}" data-id="${d.id}">
           <div class="doc-item-top">
             <span class="doc-name" title="${d.filename}">${d.filename}</span>
-            <button class="doc-del" data-del="${d.id}" title="Delete PDF">✕</button>
+            <button type="button" class="doc-more" data-more="${d.id}" title="Options" aria-label="PDF options">⋯</button>
           </div>
           <div class="doc-meta"><span>${statusText}</span></div>
           ${progBar}
@@ -112,26 +112,48 @@ function renderDocList() {
 
   list.querySelectorAll(".doc-item").forEach((node) => {
     node.addEventListener("click", (e) => {
-      if (e.target.dataset.del) return;
+      if (e.target.closest(".doc-more") || e.target.closest(".doc-menu")) return;
       selectDocument(node.dataset.id);
     });
   });
 
-  list.querySelectorAll(".doc-del").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+  list.querySelectorAll(".doc-more").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const id = btn.dataset.del;
-      await fetch(`/api/documents/${id}`, { method: "DELETE" });
-      if (state.activeDocId === id) {
-        state.activeDocId = null;
-        state.activeConversationId = null;
-        state.conversations = [];
-        state.totalPages = 0;
-        renderPdfEmpty();
-        renderWelcomeChat();
-        renderPastChats();
+      const id = btn.dataset.more;
+      const existing = document.querySelector(".doc-menu");
+      if (existing) {
+        const same = existing.dataset.forId === id;
+        existing.remove();
+        if (same) return;
       }
-      await fetchDocuments();
+      const menu = document.createElement("div");
+      menu.className = "doc-menu";
+      menu.dataset.forId = id;
+      const delItem = document.createElement("button");
+      delItem.type = "button";
+      delItem.className = "doc-menu-item danger";
+      delItem.textContent = "Delete";
+      delItem.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        menu.remove();
+        await fetch(`/api/documents/${id}`, { method: "DELETE" });
+        if (state.activeDocId === id) {
+          state.activeDocId = null;
+          state.activeConversationId = null;
+          state.conversations = [];
+          state.totalPages = 0;
+          renderPdfEmpty();
+          renderWelcomeChat();
+          renderPastChats();
+        }
+        await fetchDocuments();
+      });
+      menu.appendChild(delItem);
+      const rect = btn.getBoundingClientRect();
+      menu.style.top = `${rect.bottom + 4}px`;
+      menu.style.left = `${Math.max(8, rect.right - 108)}px`;
+      document.body.appendChild(menu);
     });
   });
 }
@@ -158,12 +180,12 @@ async function selectDocument(docId) {
 
 function setRightPreviewOpen(open) {
   state.previewOpen = open;
-  el("pastChatsView").classList.toggle("hidden", open);
-  el("pdfPreviewView").classList.toggle("hidden", !open);
+  el("rightPane").classList.toggle("hidden", !open);
+  el("rightResizer").classList.toggle("hidden", !open);
   const btn = el("togglePreviewBtn");
   if (btn) {
     btn.classList.toggle("active", open);
-    btn.innerHTML = open ? "<span>💬 Show Past Chats</span>" : "<span>👁 Open Preview</span>";
+    btn.innerHTML = open ? "<span>✕ Close Preview</span>" : "<span>👁 Open Preview</span>";
   }
   if (open) renderPdfPage();
 }
@@ -570,6 +592,11 @@ function initPaneResizers() {
   bindResizer(leftResizer, "left");
   bindResizer(rightResizer, "right");
 }
+
+document.addEventListener("click", () => {
+  const menu = document.querySelector(".doc-menu");
+  if (menu) menu.remove();
+});
 
 // Initialize
 initPaneResizers();

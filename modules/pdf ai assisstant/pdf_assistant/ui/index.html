@@ -8,12 +8,12 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Sidebar: Attached PDF files -->
+    <!-- Left Sidebar: Attached PDF files & Past chats -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="brand">
           <span class="brand-icon">📄</span>
-          <span class="brand-title">Attached PDF files</span>
+          <span class="brand-title">PDF Assistant</span>
         </div>
       </div>
 
@@ -30,9 +30,17 @@
         <span>👁 Open Preview</span>
       </button>
 
-      <div class="section-label">Attached Files</div>
+      <div class="section-label">Attached PDF files</div>
       <div class="doc-list" id="docList">
         <div class="empty-hint">No PDFs attached yet.</div>
+      </div>
+
+      <div class="past-chats-header">
+        <div class="section-label" style="margin:0;">Past chats</div>
+        <button type="button" class="mini-btn" id="pastChatsNewBtn" title="Start a new chat">+ New</button>
+      </div>
+      <div class="past-chats-list" id="pastChatsList">
+        <div class="empty-hint">Select a PDF to view past chats.</div>
       </div>
 
       <div class="sidebar-footer">
@@ -73,23 +81,11 @@
       </form>
     </section>
 
-    <div class="resizer" id="rightResizer" title="Drag to resize right panel" role="separator" aria-orientation="vertical"></div>
+    <div class="resizer hidden" id="rightResizer" title="Drag to resize PDF preview" role="separator" aria-orientation="vertical"></div>
 
-    <!-- Right Pane: Past chats (default) or PDF Preview (on Open Preview click) -->
-    <aside class="right-pane" id="rightPane">
-      <!-- Past chats view -->
-      <div class="right-panel-view" id="pastChatsView">
-        <div class="pane-toolbar">
-          <div class="toolbar-title">Past chats</div>
-          <button class="tool-btn" id="pastChatsNewBtn" title="Start a new chat">+ New</button>
-        </div>
-        <div class="past-chats-list" id="pastChatsList">
-          <div class="empty-hint">Select a PDF to view past chats.</div>
-        </div>
-      </div>
-
-      <!-- PDF Preview view (hidden until Open Preview is clicked) -->
-      <div class="right-panel-view hidden" id="pdfPreviewView">
+    <!-- Right Pane: PDF Preview only (opens when Open Preview is clicked) -->
+    <aside class="right-pane hidden" id="rightPane">
+      <div class="right-panel-view" id="pdfPreviewView">
         <div class="pane-toolbar preview-toolbar">
           <div class="toolbar-group">
             <button class="tool-btn" id="prevPageBtn" disabled>◀</button>
@@ -103,7 +99,7 @@
             <button class="tool-btn" id="zoomOutBtn" disabled>−</button>
             <span class="zoom-label" id="zoomLabel">100%</span>
             <button class="tool-btn" id="zoomInBtn" disabled>+</button>
-            <button class="tool-btn" id="closePreviewBtn" title="Back to Past chats">Past chats</button>
+            <button class="tool-btn" id="closePreviewBtn" title="Close PDF Preview">✕</button>
           </div>
         </div>
 
